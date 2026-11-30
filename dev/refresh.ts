@@ -25,11 +25,8 @@ const iterations = 1600;
 const profiles: any = {},
   builds: any = {};
 for (const spec of specs) {
-  const profile = json(
-    "ui/specs/shaman/" +
-      (spec === "restoration" ? "elemental" : spec) +
-      "/builds/default.build.json",
-  );
+  const reference = spec === "restoration" ? "elemental" : spec;
+  const profile = JSON.parse(fs.readFileSync(path.join(root, "dev/reference", reference + ".json"), "utf8"));
   profile.encounter.duration = spec === "restoration" ? 180 : 300;
   profile.encounter.durationVariation = spec === "restoration" ? 0 : 60;
   const p = profile.player;

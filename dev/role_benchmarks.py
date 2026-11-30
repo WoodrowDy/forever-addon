@@ -25,7 +25,8 @@ def shortlist(states):
 
 def measure(checkout, helper, role, gears, dps_iterations, seed=251125):
     folder,spec=SPECS[role]
-    profile=json.loads((checkout/'ui/specs/shaman/elemental/builds/default.build.json').read_text())
+    reference = Path(__file__).resolve().parent / 'reference'
+    profile=json.loads((reference/'elemental.json').read_text())
     encounter=profile['encounter']
     is_dps = role in ("balance", "cat")
     encounter.update(duration=300 if is_dps else 180, durationVariation=60 if is_dps else 0)
@@ -33,8 +34,7 @@ def measure(checkout, helper, role, gears, dps_iterations, seed=251125):
             spec:{'options':{'classOptions':{}}},'name':'BiSFit'}
     raid={'parties':[{'players':[player]}]}
     if role!='druidHeal':
-        apl='default' if role=='balance' else 'adaptive'
-        player['rotation']=json.loads((checkout/f'ui/specs/druid/{folder}/apls/{apl}.apl.json').read_text())
+        player['rotation']=json.loads((reference/f'{folder}.json').read_text())
         for key in ('priorityList','prepullActions'):
             player['rotation'][key]=[a for a in player['rotation'].get(key,[]) if 'itemSwap' not in a.get('action',{})]
     if role=='bear':
