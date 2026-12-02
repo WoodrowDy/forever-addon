@@ -10,10 +10,15 @@ on:
         required: true
 permissions:
   contents: read
+env:
+  BISFIT_SIM_CACHE: .sim-cache
 jobs:
-  measure:
+  inputs:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    outputs:
+      revision: ${{ steps.input.outputs.revision }}
+      key: ${{ steps.input.outputs.key }}
+      hit: ${{ steps.probe.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -22,6 +27,31 @@ jobs:
           ref: ${{ inputs.upstream_ref || 'master' }}
           path: upstream
           persist-credentials: false
+      - id: input
+        env:
+          CONFIG: ${{ hashFiles('dev/**', 'Classes/**', 'Planner.lua', '.github/workflows/refresh.yml') }}
+        run: |
+          revision=$(git -C upstream rev-parse HEAD)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "key=bisfit-verified-v1-$revision-$CONFIG" >> "$GITHUB_OUTPUT"
+      - id: probe
+        uses: actions/cache/restore@v4
+        with:
+          path: verified-data
+          key: ${{ steps.input.outputs.key }}
+          lookup-only: true
+  measure:
+    needs: inputs
+    if: needs.inputs.outputs.hit != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: wowsims/forever
+          ref: ${{ needs.inputs.outputs.revision }}
+          path: upstream
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -40,23 +70,57 @@ jobs:
         run: |
           make sim/core/proto/api.pb.go
           go build -tags=with_db -o "$RUNNER_TEMP/measure" ../dev/measure.go
-      - name: Refresh and verify
-        run: |
-          node dev/refresh.ts upstream "$RUNNER_TEMP/measure"
-          python3 dev/planner_data.py upstream/assets/database/db.json "$RUNNER_TEMP/measure"
-          node dev/hit_caps.ts upstream/assets/database/db.json
-          python3 dev/confirm_dps.py upstream "$RUNNER_TEMP/measure"
-      - name: Stage inputs for rank workers
-        run: |
+      - run: cp "$RUNNER_TEMP/measure" ./measure
+      - uses: actions/cache@v4
+        with:
+          path: .sim-cache
+          key: sim-v1-${{ hashFiles('measure') }}-shaman-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sim-v1-${{ hashFiles('measure') }}-shaman-
+      - name: Measure shaman candidate sets
+        run: node dev/refresh.ts upstream ./measure
+      - run: |
           mkdir -p rank-input/upstream/assets/database
-          cp "$RUNNER_TEMP/measure" rank-input/measure
+          cp measure rank-input/
           cp upstream/assets/database/db.json rank-input/upstream/assets/database/
-          cp Data.lua PlannerData.lua ConfirmedDPS.lua HitCaps.lua rank-input/
+          cp Data.lua rank-input/
       - uses: actions/upload-artifact@v4
         with:
           name: rank-input
           path: rank-input/
           retention-days: 1
+  druid:
+    needs: measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: rank-input
+      - run: chmod +x measure
+      - uses: actions/cache@v4
+        with:
+          path: .sim-cache
+          key: sim-v1-${{ hashFiles('measure') }}-druid-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sim-v1-${{ hashFiles('measure') }}-druid-
+      - name: Measure druid candidate sets
+        run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure
+      - name: Calculate hit caps
+        run: node dev/hit_caps.ts upstream/assets/database/db.json
+      - name: Confirm close finalists
+        run: |
+          sudo apt-get install -y lua5.1
+          python3 dev/confirm_dps.py upstream ./measure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: druid-results
+          path: |
+            PlannerData.lua
+            HitCaps.lua
+            ConfirmedDPS.lua
   ranks:
     needs: measure
     runs-on: ubuntu-latest
@@ -72,32 +136,65 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: rank-input
-      - run: |
-          chmod +x ./measure
-          python3 dev/rank_shards.py ${{ matrix.shard }} upstream ./measure
+      - run: chmod +x measure
+      - uses: actions/cache@v4
+        with:
+          path: .sim-cache
+          key: sim-v1-${{ hashFiles('measure') }}-rank-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sim-v1-${{ hashFiles('measure') }}-rank-${{ matrix.shard }}-
+      - run: python3 dev/rank_shards.py ${{ matrix.shard }} upstream ./measure
       - uses: actions/upload-artifact@v4
         with:
           name: ranks-${{ matrix.shard }}
           path: rank-*.json
           retention-days: 1
   package:
-    needs: ranks
+    needs: [inputs, measure, ranks, druid]
+    if: >-
+      always() && !cancelled() && needs.inputs.result == 'success' &&
+      (needs.inputs.outputs.hit == 'true' ||
+      (needs.ranks.result == 'success' && needs.druid.result == 'success'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        if: needs.inputs.outputs.hit != 'true'
         with:
           name: rank-input
       - uses: actions/download-artifact@v4
+        if: needs.inputs.outputs.hit != 'true'
+        with:
+          name: druid-results
+      - uses: actions/download-artifact@v4
+        if: needs.inputs.outputs.hit != 'true'
         with:
           pattern: ranks-*
           merge-multiple: true
-      - run: |
+      - uses: actions/cache/restore@v4
+        if: needs.inputs.outputs.hit == 'true'
+        with:
+          fail-on-cache-miss: true
+          path: verified-data
+          key: ${{ needs.inputs.outputs.key }}
+      - if: needs.inputs.outputs.hit == 'true'
+        run: cp verified-data/*.lua .
+      - if: needs.inputs.outputs.hit != 'true'
+        run: python3 dev/rank_shards.py merge
+      - name: Test and package current addon
+        run: |
           sudo apt-get update -qq
           sudo apt-get install -y lua5.1
-          python3 dev/rank_shards.py merge
           lua5.1 dev/test.lua
           python3 dev/package.py
+      - if: needs.inputs.outputs.hit != 'true'
+        run: |
+          mkdir -p verified-data
+          cp Data.lua PlannerData.lua HitCaps.lua ConfirmedDPS.lua verified-data/
+      - uses: actions/cache/save@v4
+        if: needs.inputs.outputs.hit != 'true'
+        with:
+          path: verified-data
+          key: ${{ needs.inputs.outputs.key }}
       - uses: actions/upload-artifact@v4
         with:
           name: BiSFit-tested-build
