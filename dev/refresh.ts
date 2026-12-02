@@ -76,6 +76,22 @@ if (process.argv[5] === "--confirm") {
   console.log(JSON.stringify(results));
   process.exit(0);
 }
+const r2 = (n: number) => Math.round(n * 100) / 100;
+// Rank workers consume only complete gear sets from this refresh's base artifact.
+if (process.argv[5] === "--rank-shard") {
+  const rows = JSON.parse(fs.readFileSync(0, "utf8"));
+  const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "bisfit-rank-"));
+  try {
+    for (let begin = 0; begin < rows.length; begin += 64) {
+      const slice = rows.slice(begin, begin + 64);
+      const rank = Number(process.argv[6]);
+      const batches = await Promise.all(Array.from({length: Math.ceil(slice.length/16)}, (_, i) =>
+        shard(slice.slice(i*16,i*16+16), i, rank, scratchDir)));
+      for (const {entry} of batches.flat()) console.log(JSON.stringify([entry.perf,entry.se]));
+    }
+  } finally { fs.rmSync(scratchDir,{recursive:true,force:true}); }
+  process.exit(0);
+}
 const records: { spec: Spec; gear: number[] }[] = specs.flatMap((spec) =>
   search(items, spec).map((gear) => ({ spec, gear })),
 );
@@ -114,13 +130,18 @@ function toLua(x: any): string {
     "\n}"
   );
 }
-const r2 = (n: number) => Math.round(n * 100) / 100;
-async function shard(rows: typeof records, n: number) {
-  const input = path.join(scratch, n + ".in"),
-    output = path.join(scratch, n + ".out");
+async function shard(rows: typeof records, n: number, rank?: number, directory = scratch) {
+  const input = path.join(directory, n + ".in"),
+    output = path.join(directory, n + ".out");
   const requests = rows.map(({ spec, gear }) => {
     validateGear(gear, byId);
-    const req = profiles[spec];
+    const req = structuredClone(profiles[spec]);
+    if (rank !== undefined) {
+      const trees = builds[spec].split("-");
+      const resto = (trees[2] ?? "").padEnd(2, "0");
+      trees[2] = resto[0] + rank + resto.slice(2);
+      req.raid.parties[0].players[0].talentsString = trees.join("-");
+    }
     req.raid.parties[0].players[0].equipment = {
       items: gear.map((id) => (id ? { id } : {})),
     };
@@ -202,15 +223,14 @@ try {
   async function evaluate(list: typeof records) {
     if (!list.length) return;
     const shards = Math.min(6, os.availableParallelism(), list.length);
-    const batches = await Promise.all(
-      Array.from({ length: shards }, (_, n) =>
-        shard(
-          list.filter((_, i) => i % shards === n),
-          n,
-        ),
-      ),
-    );
-    for (const { spec, entry } of batches.flat()) bundle.sets[spec].push(entry);
+    for (let start = 0; start < list.length; start += 32 * shards) {
+      const slice = list.slice(start, start + 32 * shards);
+      const batches = await Promise.all(Array.from(
+        {length: Math.ceil(slice.length / 32)},
+        (_, n) => shard(slice.slice(n * 32, (n + 1) * 32), n),
+      ));
+      for (const {spec, entry} of batches.flat()) bundle.sets[spec].push(entry);
+    }
   }
   await evaluate(records);
   // Recombine the strongest measured complete sets, preserving legal weapon and ring pairs.

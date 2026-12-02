@@ -23,7 +23,7 @@ def shortlist(states):
             selected.update(r[2] for r in top[:2])
     return sorted(selected)
 
-def measure(checkout, helper, role, gears, dps_iterations, seed=251125):
+def measure(checkout, helper, role, gears, dps_iterations, seed=251125, rank=None):
     folder,spec=SPECS[role]
     reference = Path(__file__).resolve().parent / 'reference'
     profile=json.loads((reference/'elemental.json').read_text())
@@ -32,6 +32,11 @@ def measure(checkout, helper, role, gears, dps_iterations, seed=251125):
     encounter.update(duration=300 if is_dps else 180, durationVariation=60 if is_dps else 0)
     player={'race':'RaceTauren','class':'ClassDruid','talentsString':TALENTS[role],
             spec:{'options':{'classOptions':{}}},'name':'BiSFit'}
+    if rank is not None:
+        trees = player['talentsString'].split('-')
+        balance = trees[0].ljust(6, '0')
+        trees[0] = balance[:5] + str(rank) + balance[6:]
+        player['talentsString'] = '-'.join(trees)
     raid={'parties':[{'players':[player]}]}
     if role!='druidHeal':
         player['rotation']=json.loads((reference/f'{folder}.json').read_text())

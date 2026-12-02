@@ -21,9 +21,15 @@ local function tip(b,message)
     b:SetScript("OnLeave",function() GameTooltip:Hide() end)
 end
 local preview,picker
+local activeRank
+local function sideQuery(side)
+    local pin=settings.pins[side] or {}
+    return {target=settings.target or defaultTarget, rank=activeRank, pin=pin.id, pinSlot=pin.slot,
+            noRep=settings.noRep,noTier=settings.noTier,prefer=false}
+end
 local function openPicker(slot,side)
     local options={slot=slot,side=side,ids={}}
-    ns.plan(ns.classes[classIndex],role,settings,options)
+    ns.plan(ns.classes[classIndex],role,sideQuery(side),options)
     local ids={}
     for id in pairs(options.ids) do ids[#ids+1]=id end
     table.sort(ids,function(a,b)
@@ -83,8 +89,16 @@ local function numberBox(x)
     box:SetAutoFocus(false);box:SetMaxLetters(5);return box
 end
 local function profile()
-    db.profiles[role]=db.profiles[role] or {prefer=true}
-    return db.profiles[role]
+    local p=db.profiles[role] or {}
+    db.profiles[role]=p
+    if not p.pins then
+        p.pins={}
+        if p.pin then
+            for side=1,2 do p.pins[side]={id=p.pin,slot=p.pinSlot} end
+        end
+        p.pin,p.pinSlot=nil,nil
+    end
+    return p
 end
 local function selectRole(key)
     preview=nil
@@ -94,18 +108,14 @@ local function selectRole(key)
     if classIndex==1 and settings.noRep==nil then
         settings.noRep=db.noRep==true;settings.noTier=db.noTier==true
     end
-    frame.target:SetText(tostring(settings.target or ns.roles[role][2] or 0))
     local class=ns.classes[classIndex]
     local rank=ns.currentTalentRank(class)
-    rankSource=rank~=nil and "내 특성" or "미리보기"
-    frame.bonus:SetText(tostring(settings.rank or rank or 0))
-    defaultTarget=ns.roles[role][2]
-    if role=="bear" and settings.target==nil then
-        defaultTarget=0;frame.target:SetText("0")
-    elseif not settings.target and rank and defaultTarget then
-        defaultTarget=defaultTarget-rank*class.talent.step
-        frame.target:SetText(tostring(defaultTarget))
-    end
+    activeRank=settings.rank or rank
+    rankSource=settings.rank and "수동" or (rank and "내 특성 자동" or "특성 조회 불가 · 직접 입력")
+    local cap=ns.roles[role][2]
+    defaultTarget=role=="bear" and 0 or (cap and cap-(activeRank or ns.referenceRank(role) or 0)*class.talent.step)
+    frame.bonus:SetText(activeRank and tostring(activeRank) or "")
+    frame.target:SetText(tostring(settings.target or defaultTarget or 0))
     redraw()
 end
 local function selectClass(index)
@@ -126,8 +136,12 @@ local function submit(useBonus)
         frame.notice:SetText("입력 범위 0–"..(useBonus and ns.classes[classIndex].talent.max or 100).."%");return
     end
     if useBonus and n~=math.floor(n) then frame.notice:SetText("특성 포인트는 정수로 입력하세요.");return end
-    if useBonus then settings.rank=n;rankSource="선택한 특성";n=limit-n*ns.classes[classIndex].talent.step;frame.target:SetText(tostring(n)) end
-    preview=nil;settings.target=n;box:ClearFocus();redraw()
+    if useBonus then
+        settings.rank=n;settings.target=nil
+    else
+        settings.target=n
+    end
+    box:ClearFocus();selectRole(role)
 end
 local function build()
     frame=CreateFrame("Frame","BiSFitPlanner",UIParent)
@@ -142,27 +156,35 @@ local function build()
     tip(details,function() return frame.criteria end)
     button(frame,1060,8,38,"×",function() frame:Hide() end)
     for i=1,4 do selectors[i]=button(frame,16+(i-1)*109,42,105,"",function(self) selectRole(self.key) end) end
-    frame.mode=button(frame,475,42,128,"",function() preview=nil;settings.prefer=not settings.prefer;redraw() end)
-    tip(frame.mode,function() local c=ns.classes[classIndex]
-        local ranking = role=="bear" and "TMI가 낮은 순, 동점이면 받는 DPS가 낮은 순" or
-            (role=="restoration" or role=="druidHeal") and "지속 HPS가 높은 순" or "평균 DPS가 높은 순"
-        return c.material.." 우선은 적중 부족분이 가장 작은 후보 중 다른 재질이 가장 적은 세트를 고릅니다. 같은 부위 수에서는 "..ranking.."입니다."
-    end)
-    frame.unpin=button(frame,615,42,80,"고정 해제",function() preview=nil;settings.pin=nil;settings.pinSlot=nil;redraw() end)
+    for side=1,2 do
+        button(frame,475+(side-1)*113,42,110,side==1 and "왼쪽 고정 해제" or "오른쪽 고정 해제",function()
+            settings.pins[side]=nil;preview=nil;redraw()
+        end)
+    end
     frame.goalLabel=text(frame,16,84)
     frame.target=numberBox(156);frame.apply=button(frame,205,77,62,"조회",function() submit(false) end)
     frame.bonusLabel=text(frame,282,84,"적중 특성 (포인트)")
-    frame.bonus=numberBox(408);frame.useBonus=button(frame,458,77,125,"레이드 목표 적용",function() submit(true) end)
-    frame.mine=button(frame,593,77,92,"내 특성",function()
+    frame.bonus=numberBox(408);frame.useBonus=button(frame,458,77,125,"특성 수동 적용",function() submit(true) end)
+    frame.mine=button(frame,593,77,92,"내 특성 복귀",function()
         local rank=ns.currentTalentRank(ns.classes[classIndex])
         if rank==nil then frame.notice:SetText("현재 캐릭터 특성 확인 불가 · 포인트를 직접 입력하세요.");return end
-        frame.bonus:SetText(tostring(rank));submit(true)
+        settings.rank=nil;settings.target=nil;selectRole(role)
     end)
     frame.rep=button(frame,700,42,90,"",function() preview=nil;settings.noRep=not settings.noRep;redraw() end)
     frame.tier=button(frame,795,42,90,"",function() preview=nil;settings.noTier=not settings.noTier;redraw() end)
     frame.target:SetScript("OnEnterPressed",function() submit(false) end)
     frame.bonus:SetScript("OnEnterPressed",function() submit(true) end)
     frame.notice=text(frame,16,114)
+    local function pending(box, userInput)
+        if not userInput then return end
+        local target=settings.target or defaultTarget
+        frame.notice:SetText(string.format("현재 장비 목표 %s%% · 새 입력 대기 · %s 또는 Enter로 적용",
+            tostring(target or 0),box==frame.bonus and "특성 수동 적용" or "조회"))
+    end
+    for _,box in ipairs({frame.target,frame.bonus}) do
+        box:SetScript("OnTextChanged",pending)
+        box:SetScript("OnEscapePressed",function(self) self:ClearFocus();selectRole(role) end)
+    end
     frame.head={text(frame,86,142),text(frame,382,142)}
     frame.restore=button(frame,0,0,142,"미리보기 · 추천으로 복귀",function()
         preview=nil
@@ -181,9 +203,10 @@ local function build()
                 if key~="RightButton" then openPicker(slot,side);return end
                 if not self.item or self.item==0 then return end
                 preview=nil
-                if settings.pin==self.item then
-                    settings.pin=nil;settings.pinSlot=nil
-                else settings.pin=self.item;settings.pinSlot=slot end
+                local pin=settings.pins[side]
+                if pin and pin.id==self.item and (not pin.slot or pin.slot==slot) then
+                    settings.pins[side]=nil
+                else settings.pins[side]={id=self.item,slot=slot} end
                 redraw()
             end)
             b:RegisterForClicks("LeftButtonUp","RightButtonUp")
@@ -236,8 +259,7 @@ redraw=function()
         if limit then widget:Show() else widget:Hide() end
     end
     frame.goalLabel:SetText("장비 "..(ns.roles[role][3] or "").." 적중 (%)")
-    local mode=c.material..(settings.prefer and " 우선" or "만")
-    frame.mode:SetText(mode)
+    local mode=c.material.."만"
     if classIndex==1 then
         frame.rep:SetText(settings.noRep and "평판 제외" or "평판 포함")
         frame.tier:SetText(settings.noTier and "T0.5 제외" or "T0.5 포함")
@@ -245,10 +267,7 @@ redraw=function()
     else frame.rep:Hide();frame.tier:Hide() end
     frame.bonusLabel:SetText("적중 특성 ("..c.talent.max.."점 만점)")
     for _,b in ipairs(selectors) do if b.key==role then b:Disable() else b:Enable() end end
-    local query=settings
-    if limit and settings.target==nil then
-        query=setmetatable({target=defaultTarget or limit},{__index=settings})
-    end
+    local query=sideQuery(1)
     if picker then picker:Hide() end
     if preview then
         frame.restore:ClearAllPoints()
@@ -257,20 +276,30 @@ redraw=function()
     else
         frame.restore:Hide()
     end
-    local left,right=ns.plan(c,role,query,nil,preview)
+    local left,unused,leftCount=ns.plan(c,role,query,nil,preview)
+    local _,right,_,rightCount=ns.plan(c,role,sideQuery(2),nil,preview)
     local pureMax=limit and ns.maxGearHit(role,query,true)
     local shortage=pureMax and (query.target or 0)-pureMax
     frame.materialNote:SetText(left and shortage and shortage>0 and
         string.format("%s만으론 %.1f%%p 부족 · 안돼 돌아가~",c.material,shortage) or "")
     local changed = {}
     local unit=role=="bear" and "TMI ↓" or (role=="restoration" or role=="druidHeal") and "지속 HPS" or "DPS"
-    frame.notice:SetText(c.name.." · "..ns.roles[role][1]..(limit and (" · "..(settings.target and "저장한 장비 목표" or rankSource).." "..(settings.target or defaultTarget).."%") or "").."   "..(settings.pin and "양쪽 고정 · "..(settings.pinSlot and ((settings.pinSlot==17 and "성물" or ns.slotNames[settings.pinSlot]).." — ") or "")..ns.itemName(settings.pin) or "좌클릭 교체 · 우클릭 고정/해제"))
+    local ref=ns.referenceRank(role)
+    local source=rankSource..(activeRank and (" "..activeRank.."점") or "")
+    if ref and activeRank==nil then source=source.." · 참조 "..ref.."점 미리보기" end
+    frame.notice:SetText(c.name.." · "..ns.roles[role][1]..(limit and
+        (" · "..source.." · 장비 목표 "..tostring(query.target).."%"..(settings.target and " (직접 설정)" or "")) or ""))
+
     for side=1,2 do
+        local pin=settings.pins[side]
         local r=left
         if side==2 then r=right end
         local rankLabel=preview and preview.side==side and "미리보기" or "측정 세트 1위"
-        frame.head[side]:SetText((side==1 and mode or "혼합 허용")..(r and string.format(" · %s · %.1f %s",rankLabel,r.score,unit) or ""))
-        frame.status[side]:SetText(limit and (ns.planStatus(r,side==1 and c or nil)..(r and string.format(" · 장비 %.1f%%",r.hit) or "")) or (r and "치유 기준" or "조건에 맞는 후보 없음"))
+        frame.head[side]:SetText((side==1 and mode or "혼합 허용")..(pin and " ◆" or "")..(r and string.format(" · %s · %.1f %s",rankLabel,r.score,unit) or ""))
+        frame.status[side]:SetText(limit and (ns.planStatus(r,side==1 and c or nil)..(r and string.format(" · %.1f / %.1f%%",r.hit,query.target)..(r.hit>query.target and string.format(" · %.1f%%p 초과",r.hit-query.target) or "") or "")) or (r and "치유 기준" or "조건에 맞는 후보 없음"))
+        if not r and ref and activeRank and activeRank~=ref then
+            frame.status[side]:SetText("선택 특성·고정 조건의 측정 후보 없음")
+        end
         if r and r.healing then
             frame.status[side]:SetText(string.format("5초당 마나 회복 %.1f · 종료 마나 %.0f",r.healing.mp5,r.healing.ending))
         elseif r and r.dtps then
@@ -282,11 +311,11 @@ redraw=function()
             if side==1 then opposite=right end
             local differs = r and opposite and id ~= opposite.row.gear[slot]
             if side==1 and differs then changed[#changed+1]=slot==17 and "성물" or ns.slotNames[slot] end
-            b.delta=ns.swapDelta(role,opposite and opposite.row,slot,id)
+            b.delta=ns.swapDelta(role,opposite and opposite.row,slot,id,activeRank)
             b.unmeasured=opposite and id and b.delta==nil
             b.unit=unit
             if id and id>0 then
-                b.title:SetText((differs and "↔ " or "")..(id==settings.pin and "◆ " or "")..ns.slotItemName(slot,id))
+                b.title:SetText((differs and "↔ " or "")..(pin and pin.id==id and (not pin.slot or pin.slot==slot) and "◆ " or "")..ns.slotItemName(slot,id))
                 local info=ns.data.items[id]
                 local color=ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info[4]]
                 b.title:SetTextColor(color and color.r or 1,color and color.g or 1,color and color.b or 1)
@@ -307,7 +336,7 @@ redraw=function()
         else
             local diff=left.score-right.score
             delta=string.format(" · 혼합 대비 %+.2f %s (%+.2f%%) · 교체 %d부위",diff,unit,100*diff/right.score,#changed)
-            if unit=="DPS" then
+            if unit=="DPS" and (activeRank==nil or activeRank==ref) then
                 local lm,rm=left.row.bench or left.row,right.row.bench or right.row
                 local confirmed=ns.confirmedDPS or {}
                 local l=confirmed[role.."/"..table.concat(left.row.gear,",")]
@@ -353,14 +382,14 @@ redraw=function()
     end
     if unit=="DPS" then
         for side=1,2 do
-            local strict=side==1 and not settings.prefer
-            local maxHit=ns.maxGearHit(role,query,strict)
+            local strict=side==1
+            local maxHit=ns.maxGearHit(role,sideQuery(side),strict)
             if maxHit then
                 local label=side==1 and mode or "혼합"
                 criteria=criteria..string.format("\n%s 등록 장비 최대 적중 %.1f%%",label,maxHit)
                 local result=right
                 if side==1 then result=left end
-                if not preview and maxHit>=(query.target or 0) and (not result or result.short>0) then
+                if not preview and result and maxHit>=(query.target or 0) and (not result or result.short>0) then
                     frame.status[side]:SetText("목표 달성 가능 · 충족한 측정 후보 없음")
                 end
             end
@@ -368,7 +397,9 @@ redraw=function()
     end
     for side,r in ipairs({left or false,right or false}) do
         if r then
-            local se=r.row.bench and r.row.bench.se or r.row.se
+            local m=r.row.bench or r.row
+            local sample=activeRank and m.ranks and m.ranks[activeRank+1]
+            local se=sample and sample[2] or m.se
             if se and se>0 then
                 criteria=criteria..string.format("\n%s DPS 표준오차 %.2f",side==1 and mode or "혼합",se)
             end
@@ -387,7 +418,7 @@ redraw=function()
     frame.criteria=criteria..confirmation.."\n등록 후보 내 비교 · 데이터 "..ns.data.date
     frame.conditions:SetText(frame.criteria)
     frame.summary:SetText((delta:gsub("^ · ","")))
-    frame.footer:SetText("등록 후보 "..#ns.planRows(role).."조합 · 좌클릭 교체 · 우클릭 고정/해제")
+    frame.footer:SetText(string.format("현재 조건의 측정 후보 · %s %d조합 / 혼합 %d조합 · 좌클릭 교체 · 우클릭 해당 열 고정/해제",mode,leftCount,rightCount))
 end
 SLASH_BISFITPLAN1="/bis"
 SLASH_BISFITPLAN2="/bisfit"

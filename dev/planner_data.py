@@ -1,12 +1,13 @@
 """Build item EP and a bounded druid set catalog from the same upstream DB as Data.lua."""
 import itertools
+from functools import lru_cache
 import subprocess
 import json
 import re
 import sys
 from pathlib import Path
 
-from role_benchmarks import BEAR_ITERATIONS, measure, shortlist
+from role_benchmarks import TALENTS, BEAR_ITERATIONS, measure, shortlist
 
 root = Path(__file__).resolve().parents[1]
 db = {i['id']: i for i in json.loads(Path(sys.argv[1]).read_text())['items']}
@@ -35,6 +36,7 @@ def stats(i):
 def hit(i):
     return stats(i).get('17',0)
 
+@lru_cache(maxsize=None)
 def ep(role,i):
     if not i: return 0
     w = weights[role]
@@ -113,6 +115,35 @@ for role,base in zip(roles,bases):
                     next_states[key]=(score+points,gear+group_ids)
         states=next_states
     candidates=shortlist(states)
+    if role in ("balance", "cat"):
+        pinned_sets = set(candidates)
+        targets = range(130, 171, 20) if role == "balance" else range(40, 81, 20)
+        for strict in (False, True):
+            groups = [sorted((ids for ids in pairs(g) if not strict or g-1 not in armor
+                              or db[ids[0]].get('armorType') == 2),
+                             key=lambda ids: -sum(ep(role, i) for i in ids)) for g in range(1, 15)]
+            rated = [[(ids, sum(map(hit, ids))) for ids in options] for options in groups]
+            maxima = [max(options, key=lambda x: x[1]) for options in rated]
+            for target in targets:
+                for pos, options in enumerate(rated):
+                    seen = set()
+                    free = sum(h for _, h in maxima) - maxima[pos][1]
+                    for ids, h in sorted(options, key=lambda x: max(0, target-free-x[1])):
+                        keys = {(slot, i) for slot, i in enumerate(ids) if i}
+                        if keys <= seen: continue
+                        seen.update(keys)
+                        fit = maxima.copy()
+                        fit[pos] = (ids, h)
+                        total = free + h
+                        for j, choices in enumerate(rated):
+                            if j == pos: continue
+                            rest = total - fit[j][1]
+                            fit[j] = max((o for o in choices if rest+o[1]>=target),
+                                         key=lambda o: sum(ep(role,i) for i in o[0])
+                                         - (rest+o[1]-target)*weights[role][17], default=fit[j])
+                            total = rest + fit[j][1]
+                        pinned_sets.add(tuple(i for option, _ in fit for i in option))
+        candidates = sorted(pinned_sets)
     metrics=measure(Path(sys.argv[1]).resolve().parents[2], Path(sys.argv[2]).resolve(),role,candidates,dps_iterations)
     if role in ("balance", "cat"):
         extra = set()
@@ -147,6 +178,14 @@ for role,base in zip(roles,bases):
             metrics.update(measure(Path(sys.argv[1]).resolve().parents[2], Path(sys.argv[2]).resolve(),
                                    role, fresh, dps_iterations))
             candidates = sorted(metrics)
+        reference_rank = int(TALENTS[role].split('-')[0][5])
+        by_rank = []
+        for rank in range(3):
+            by_rank.append(metrics if rank == reference_rank else measure(
+                Path(sys.argv[1]).resolve().parents[2], Path(sys.argv[2]).resolve(),
+                role, candidates, dps_iterations, rank=rank))
+        for gear, result in metrics.items():
+            result['ranks'] = [[m[gear]['dps'], m[gear]['se']] for m in by_rank]
     print(role,len(metrics),flush=True)
     # Ship only benchmarked finalists.
     rows=['{gear='+lua(g)+',perf='+str(round(sum(ep(role,i) for i in g),4))+',bench='+lua(metrics[g])+'}' for g in sorted(candidates,key=lambda g:(-sum(ep(role,i) for i in g),g))]

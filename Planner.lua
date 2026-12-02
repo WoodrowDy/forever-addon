@@ -56,22 +56,37 @@ local function healing(role,row)
     end
     return healCache[row]
 end
-local function roleScore(role,row)
+function ns.referenceRank(role)
+    if role=="balance" then return 2 elseif role=="cat" then return 1 end
+    local build=ns.data.builds[role]
+    if build and role~="restoration" then
+        local tree=build:match("^[^-]*%-[^-]*%-(.*)$") or ""
+        return tonumber(tree:sub(2,2)) or 0
+    end
+end
+local function roleScore(role,row,rank)
+    if rank~=nil and ns.referenceRank(role)~=nil then
+        local ranks=(row.bench or row).ranks
+        if ranks and ranks[rank+1] then return ranks[rank+1][1] end
+        if rank~=ns.referenceRank(role) then return nil end
+    end
     if role=="restoration" or role=="druidHeal" then return healing(role,row).hps end
     if role=="bear" then return row.bench.tmi end
     return row.bench and row.bench.dps or row.perf
 end
 function ns.plan(class,role,p,picker,preview)
     local left,right
+    local leftCount,rightCount=0,0
     local target=ns.roles[role][2] and (p.target or (role=="bear" and 0 or ns.roles[role][2])) or 0
     for _,row in ipairs(ns.planRows(role)) do
-        if (not p.pinSlot or row.gear[p.pinSlot]==p.pin) and matches(row.gear,p.pin) and not (p.noRep and row.rep) and not (p.noTier and row.tier) then
+        local score=roleScore(role,row,p.rank)
+        if score and (not p.pinSlot or row.gear[p.pinSlot]==p.pin) and matches(row.gear,p.pin) and not (p.noRep and row.rep) and not (p.noTier and row.tier) then
             local hit,other=0,0
             for _,id in ipairs(row.gear) do hit=hit+(ns.itemHit[id] or 0) end
             for _,slot in ipairs(armorSlots) do
                 if ns.data.items[row.gear[slot]][3]~=class.armor then other=other+1 end
             end
-            local result={row=row,score=roleScore(role,row),hit=hit/10,short=math.max(0,target-hit/10),other=other}
+            local result={row=row,score=score,hit=hit/10,short=math.max(0,target-hit/10),other=other}
             if role=="bear" then result.dtps=row.bench.dtps end
             if role=="restoration" or role=="druidHeal" then result.healing=healing(role,row) end
             local leftOK=other==0 or p.prefer
@@ -80,18 +95,25 @@ function ns.plan(class,role,p,picker,preview)
                 if id>0 then picker.ids[id]=true end
             end
             local selected=not preview or row.gear[preview.slot]==preview.id
-            if (not preview or preview.side~=2 or selected) and better(result,right,"mixed") then right=result end
-            if leftOK and (not preview or preview.side~=1 or selected) and better(result,left,p.prefer and "prefer" or "strict") then left=result end
+            if not preview or preview.side~=2 or selected then
+                rightCount=rightCount+1
+                if better(result,right,"mixed") then right=result end
+            end
+            if leftOK and (not preview or preview.side~=1 or selected) then
+                leftCount=leftCount+1
+                if better(result,left,p.prefer and "prefer" or "strict") then left=result end
+            end
         end
     end
-    return left,right
+    return left,right,leftCount,rightCount
 end
 -- A farming step changes exactly one equipped armor piece; all other slots stay fixed.
 function ns.oneArmorUpgrade(class,role,p,base)
     if not base or base.other~=0 or base.short>0 then return end
     local best,slotIndex
     for _,row in ipairs(ns.planRows(role)) do
-        if roleScore(role,row)>base.score and (not best or roleScore(role,row)>best.score)
+        local score=roleScore(role,row,p.rank)
+        if score and score>base.score and (not best or score>best.score)
             and not (p.noRep and row.rep or p.noTier and row.tier) then
             local changed
             for i,id in ipairs(row.gear) do
@@ -106,7 +128,7 @@ function ns.oneArmorUpgrade(class,role,p,base)
                         local id=row.gear[slot]
                         local hit=base.hit*10-(ns.itemHit[base.row.gear[slot]] or 0)+(ns.itemHit[id] or 0)
                         if ns.data.items[id][3]~=class.armor and hit+0.00001>=10*(p.target or 0) then
-                            best={score=roleScore(role,row),item=id};slotIndex=slot
+                            best={score=score,item=id};slotIndex=slot
                         end
                         break
                     end
@@ -156,25 +178,27 @@ function ns.currentTalentRank(class)
     if not GetNumTalents or not GetTalentInfo then return end
     local t=class.talent
     local localized=C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(t.spell)
+    if not localized and GetSpellInfo then localized=GetSpellInfo(t.spell) end
     local count=GetNumTalents(t.tree)
     for index=1,count or 0 do
         local name,_,tier,column,rank,maxRank=GetTalentInfo(t.tree,index)
-        if tier==t.tier and column==t.column and maxRank==t.max
+        if name and type(rank)=="number" and rank>=0 and rank<=t.max and tier==t.tier and column==t.column and maxRank==t.max
             and (name==localized or name==t.name) then return rank end
     end
 end
 
 -- Only report a swap measurement when the whole resulting set was benchmarked.
 local measured={}
-function ns.swapDelta(role,from,slot,to)
+function ns.swapDelta(role,from,slot,to,rank)
     if not from or not to or not ns.planRows(role) then return end
-    if not measured[role] then
+    local key=role..tostring(rank)
+    if not measured[key] then
         local map={}
-        for _,r in ipairs(ns.planRows(role)) do map[table.concat(r.gear,",")]=roleScore(role,r) end
-        measured[role]=map
+        for _,r in ipairs(ns.planRows(role)) do map[table.concat(r.gear,",")]=roleScore(role,r,rank) end
+        measured[key]=map
     end
     local gear={unpack(from.gear)}
     gear[slot]=to
-    local score=measured[role][table.concat(gear,",")]
-    if score then return score-roleScore(role,from) end
+    local score=measured[key][table.concat(gear,",")]
+    if score then return score-roleScore(role,from,rank) end
 end

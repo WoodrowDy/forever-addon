@@ -13,7 +13,7 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -46,6 +46,56 @@ jobs:
           python3 dev/planner_data.py upstream/assets/database/db.json "$RUNNER_TEMP/measure"
           node dev/hit_caps.ts upstream/assets/database/db.json
           python3 dev/confirm_dps.py upstream "$RUNNER_TEMP/measure"
+      - name: Stage inputs for rank workers
+        run: |
+          mkdir -p rank-input/upstream/assets/database
+          cp "$RUNNER_TEMP/measure" rank-input/measure
+          cp upstream/assets/database/db.json rank-input/upstream/assets/database/
+          cp Data.lua PlannerData.lua ConfirmedDPS.lua HitCaps.lua rank-input/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rank-input
+          path: rank-input/
+          retention-days: 1
+  ranks:
+    needs: measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: rank-input
+      - run: |
+          chmod +x ./measure
+          python3 dev/rank_shards.py ${{ matrix.shard }} upstream ./measure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ranks-${{ matrix.shard }}
+          path: rank-*.json
+          retention-days: 1
+  package:
+    needs: ranks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rank-input
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ranks-*
+          merge-multiple: true
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          python3 dev/rank_shards.py merge
           lua5.1 dev/test.lua
           python3 dev/package.py
       - uses: actions/upload-artifact@v4

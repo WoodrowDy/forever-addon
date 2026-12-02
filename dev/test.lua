@@ -117,9 +117,7 @@ local function plannerClick(label)
     error("planner control missing: "..label)
 end
 plannerClick("드루이드");plannerClick("야성 · 곰")
-assert(BiSFitCharacter.profiles.bear.prefer)
-plannerClick("가죽 우선");assert(BiSFitCharacter.profiles.bear.prefer==false);plannerClick("가죽만")
-assert(BiSFitCharacter.profiles.bear.prefer)
+assert(BiSFitCharacter.profiles.bear.pins)
 plannerClick("주술사");plannerClick("드루이드")
 assert(BiSFitCharacter.lastRole[2]=="bear")
 SlashCmdList.BISFITPLAN();assert(not BiSFitPlanner:IsShown())
@@ -129,8 +127,8 @@ GetNumTalents=function() return 1 end
 GetTalentInfo=function() return "Nature's Reach","icon",2,4,2,2 end
 assert(ns.currentTalentRank(ns.classes[2])==2 and ns.currentTalentRank(ns.classes[1])==nil)
 SlashCmdList.BISFITPLAN()
-plannerClick("조화");plannerClick("내 특성")
-assert(BiSFitCharacter.profiles.balance.target==13)
+plannerClick("조화");plannerClick("내 특성 복귀")
+assert(BiSFitPlanner.target.text=="13")
 local boxes={}
 for _,node in ipairs(nodes) do if node.kind=="EditBox" then boxes[#boxes+1]=node end end
 boxes[1]:SetText("12");plannerClick("조회")
@@ -158,11 +156,27 @@ assert(BiSFitPlanner.restore:IsShown())
 plannerClick("미리보기 · 추천으로 복귀")
 assert(gearButton.item==original and not BiSFitPlanner.restore:IsShown())
 gearButton.hooks.OnClick(gearButton,"LeftButton");choice.hooks.OnClick(choice)
-assert(gearButton.item==selected and not BiSFitCharacter.profiles.balance.pin)
+assert(gearButton.item==selected and not BiSFitCharacter.profiles.balance.pins[1])
 gearButton.hooks.OnClick(gearButton,"RightButton")
-assert(BiSFitCharacter.profiles.balance.pin==selected)
+assert(BiSFitCharacter.profiles.balance.pins[1].id==selected and not BiSFitCharacter.profiles.balance.pins[2])
+local rightButton
+for i,node in ipairs(nodes) do
+    if node==gearButton then
+        for j=i+1,#nodes do
+            if nodes[j].item and nodes[j].item>0 then rightButton=nodes[j];break end
+        end
+        break
+    end
+end
+assert(rightButton)
+rightButton.hooks.OnClick(rightButton,"RightButton")
+assert(BiSFitCharacter.profiles.balance.pins[2].id==rightButton.item)
+assert(BiSFitCharacter.profiles.balance.pins[1].id==selected)
 gearButton.hooks.OnClick(gearButton,"RightButton")
-assert(not BiSFitCharacter.profiles.balance.pin)
+assert(not BiSFitCharacter.profiles.balance.pins[1])
+assert(BiSFitCharacter.profiles.balance.pins[2])
+plannerClick("오른쪽 고정 해제")
+assert(not BiSFitCharacter.profiles.balance.pins[2])
 local h,m=ns.healingBudget(100,2,50,100,0)
 assert(h==200/180 and m==0)
 local more,ending=ns.healingBudget(100,2,50,100,5)
@@ -205,3 +219,42 @@ if step then assert(step.score>baseline.score) end
 assert(type(ns.confirmedDPS)=="table","missing confirmation data")
 for _,value in pairs(ns.confirmedDPS) do assert(value[1]>0 and value[2]>0) end
 print("OK: feasible hit targets, pinned material limits and independent DPS confirmations")
+
+-- Client API doubles exercise Korean talent detection, including zero vs lookup failure.
+UnitClass=function() return "주술사","SHAMAN" end
+C_Spell={GetSpellName=function(id) if id==16179 then return "해일의 집중" end end}
+local talentPoints=5
+GetTalentInfo=function() return "해일의 집중","icon",1,3,talentPoints,5 end
+plannerClick("주술사");plannerClick("고양");plannerClick("내 특성 복귀")
+assert(BiSFitPlanner.target.text=="3")
+assert(BiSFitPlanner.notice.text:find("내 특성 자동 5점"))
+talentPoints=0;plannerClick("내 특성 복귀")
+assert(BiSFitPlanner.target.text=="8" and BiSFitPlanner.notice.text:find("자동 0점"))
+talentPoints=nil;plannerClick("내 특성 복귀")
+assert(BiSFitPlanner.notice.text:find("확인 불가"))
+
+-- Two otherwise-identical rows reverse order between the measured talent profiles.
+local oldRows=ns.data.sets.enhancement
+local a,b={},{}
+for k,v in pairs(oldRows[1]) do a[k]=v;b[k]=v end
+a.ranks={{30,1},{30,1},{30,1},{30,1},{30,1},{50,1}}
+b.ranks={{40,1},{40,1},{40,1},{40,1},{40,1},{45,1}}
+ns.data.sets.enhancement={a,b}
+local _,low=ns.plan(ns.classes[1],"enhancement",{target=0,rank=0})
+local _,high=ns.plan(ns.classes[1],"enhancement",{target=0,rank=5})
+assert(low.row==b and low.score==40 and high.row==a and high.score==50)
+ns.data.sets.enhancement=oldRows
+print("OK: localized 0/5 talent detection, missing rank and rank-specific winners")
+
+for _,role in ipairs({"enhancement","elemental","balance","cat"}) do
+    local class=(role=="enhancement" or role=="elemental") and ns.classes[1] or ns.classes[2]
+    for rank=0,class.talent.max do
+        local target=ns.roles[role][2]-rank*class.talent.step
+        local a,b=ns.plan(class,role,{rank=rank,target=target})
+        assert(a and b and a.other==0 and b.short<=a.short,"missing rank-specific material comparison")
+        assert(b.short<a.short or b.score>=a.score,"mixed pool lost the strict winner")
+    end
+end
+local _,pinnedMixed=ns.plan(ns.classes[1],"enhancement",{rank=5,target=3,pin=12927,pinSlot=3})
+assert(pinnedMixed and pinnedMixed.row.gear[3]==12927 and pinnedMixed.short==0)
+print("OK: measured gear comparisons at every DPS rank and pinned shaman shoulder")

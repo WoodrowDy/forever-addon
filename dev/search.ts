@@ -176,6 +176,34 @@ export function search(items: Item[], spec: Spec) {
           gears.set(maxHit.flatMap(o => o.ids).join(), maxHit.flatMap(o => o.ids));
           const targets = spec === "elemental" ? [120, 130, 140, 150, 160, 170] : [30, 40, 50, 60, 70, 80];
           for (const target of targets) {
+            // Preserve a target-feasible witness per item, reselecting every free group.
+            for (let pinned = 0; pinned < group.length; pinned++) {
+              const seen = new Set<string>();
+              const freeMax = maxHit.reduce((n, x, i) => n + (i === pinned ? 0 : x.hit), 0);
+              const options = [...group[pinned]].sort((a,b) =>
+                Math.max(0,target-freeMax-a.hit)-Math.max(0,target-freeMax-b.hit) || b.value-a.value);
+              for (const fixed of options) {
+                const keys = fixed.ids.map((id,i) => id ? i + "/" + id : "").filter(Boolean);
+                if (keys.every(key => seen.has(key))) continue;
+                keys.forEach(key => seen.add(key));
+                const fit = maxHit.slice();
+                fit[pinned] = fixed;
+                let total = freeMax + fixed.hit;
+                for (let i = 0; i < fit.length; i++) {
+                  if (i === pinned) continue;
+                  const rest = total - fit[i].hit;
+                  let value = -Infinity;
+                  for (const o of group[i]) {
+                    if (rest + o.hit < target) continue;
+                    const useful = o.value - Math.max(0, rest + o.hit - target) * (statWeights[17] ?? 0);
+                    if (useful > value) { fit[i] = o; value = useful; }
+                  }
+                  total = rest + fit[i].hit;
+                }
+                const gear = fit.flatMap(o => o.ids);
+                gears.set(gear.join(), gear);
+              }
+            }
             const fit = maxHit.slice();
             for (let slot = 0; slot < group.length; slot++) {
               const otherHit = fit.reduce((sum, item, index) => sum + (index === slot ? 0 : item.hit), 0);
