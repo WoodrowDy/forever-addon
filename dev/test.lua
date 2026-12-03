@@ -258,3 +258,13 @@ end
 local _,pinnedMixed=ns.plan(ns.classes[1],"enhancement",{rank=5,target=3,pin=12927,pinSlot=3})
 assert(pinnedMixed and pinnedMixed.row.gear[3]==12927 and pinnedMixed.short==0)
 print("OK: measured gear comparisons at every DPS rank and pinned shaman shoulder")
+
+local shaman=ns.classes[1]
+local base=ns.plan(shaman,"enhancement",{target=3,rank=5})
+local gear=base.row.gear
+local candidates=ns.customOptions(shaman,"enhancement",{rank=5},false,gear,3)
+assert(#candidates>=10)
+for i=2,#candidates do assert(ns.itemEP.enhancement[candidates[i-1]]>=ns.itemEP.enhancement[candidates[i]]) end
+assert(ns.customScore("enhancement",gear,5)==base.score)
+for _,id in ipairs(ns.customOptions(shaman,"enhancement",{},true,gear,3)) do assert(ns.data.items[id][3]==3) end
+print("OK: custom enhancement shoulder options",#candidates)

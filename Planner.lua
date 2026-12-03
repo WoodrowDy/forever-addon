@@ -202,3 +202,53 @@ function ns.swapDelta(role,from,slot,to,rank)
     local score=measured[key][table.concat(gear,",")]
     if score then return score-roleScore(role,from,rank) end
 end
+
+local slotTypes={1,2,3,4,5,6,7,8,9,10,11,11,12,12,13,13,14}
+local tierStarts={enhancement=227017,elemental=227001,restoration=227009}
+
+function ns.customOptions(class,role,p,strict,gear,slot)
+    local catalog=ns.customItems[class.token]
+    local options={}
+    for id,item in pairs(catalog) do
+        local kind,armor,hand,weapon,category,unique,rep,set=unpack(item)
+        local valid=kind==slotTypes[slot] and ns.itemEP[role][id] and ns.data.items[id]
+        if strict and (slot==1 or slot==3 or (slot>=5 and slot<=10)) and armor~=class.armor then valid=false end
+        if p.noRep and rep==1 then valid=false end
+        if set==1679 and tierStarts[role] then
+            valid=valid and not p.noTier and id>=tierStarts[role] and id<tierStarts[role]+8
+        end
+        if p.pinSlot==slot and id~=p.pin then valid=false end
+        if slot==15 then
+            valid=valid and (hand==1 or hand==2 or hand==4) and weapon~=5 and weapon~=7
+            if hand==4 and p.pinSlot==16 then valid=false end
+        elseif slot==16 then
+            local main=catalog[gear[15]]
+            valid=valid and main and main[3]~=4 and (weapon==5 or (class.token=="SHAMAN" and weapon==7))
+        end
+        if valid then
+            for other,equipped in ipairs(gear) do
+                if other~=slot and not (slot==15 and hand==4 and other==16) then
+                    local peer=catalog[equipped]
+                    if (unique==1 and equipped==id) or (peer and category~=0 and peer[5]==category)
+                        or (id==13965 and equipped==13968) or (id==13968 and equipped==13965) then
+                        valid=false;break
+                    end
+                end
+            end
+        end
+        if valid then options[#options+1]=id end
+    end
+    table.sort(options,function(a,b)
+        local x,y=ns.itemEP[role][a],ns.itemEP[role][b]
+        if x==y then return a<b end
+        return x>y
+    end)
+    return options
+end
+
+function ns.customScore(role,gear,rank)
+    local key=table.concat(gear,",")
+    for _,row in ipairs(ns.planRows(role)) do
+        if table.concat(row.gear,",")==key then return roleScore(role,row,rank) end
+    end
+end

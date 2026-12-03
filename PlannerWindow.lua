@@ -27,7 +27,8 @@ local function sideQuery(side)
     return {target=settings.target or defaultTarget, rank=activeRank, pin=pin.id, pinSlot=pin.slot,
             noRep=settings.noRep,noTier=settings.noTier,prefer=false}
 end
-local function openPicker(slot,side)
+local displayed={}
+local function openPicker(slot,side,custom)
     local options={slot=slot,side=side,ids={}}
     ns.plan(ns.classes[classIndex],role,sideQuery(side),options)
     local ids={}
@@ -37,6 +38,12 @@ local function openPicker(slot,side)
         if x==y then return a<b end
         return x>y
     end)
+    local c=ns.classes[classIndex]
+    local p=sideQuery(side)
+    local key=table.concat({side,p.noRep and 1 or 0,p.noTier and 1 or 0,p.pinSlot or 0,p.pin or 0},"/")
+    settings.custom=settings.custom or {}
+    local gear=settings.custom[key] or displayed[side]
+    if custom and gear then ids=ns.customOptions(c,role,p,side==1,gear,slot) end
     local ranks={}
     local previousEP,rank
     for index,id in ipairs(ids) do
@@ -47,14 +54,30 @@ local function openPicker(slot,side)
     end
     if not picker then
         picker=CreateFrame("Frame",nil,frame)
-        picker:SetSize(410,342);picker:SetPoint("CENTER");picker:EnableMouse(true)
+        picker:SetSize(410,422);picker:SetPoint("CENTER");picker:EnableMouse(true)
         picker:SetFrameLevel(frame:GetFrameLevel()+10)
         local bg=picker:CreateTexture(nil,"BACKGROUND");bg:SetAllPoints();bg:SetColorTexture(.05,.06,.08,1)
         picker.title=text(picker,12,10)
         button(picker,354,4,46,"닫기",function() picker:Hide() end)
+        picker.summary=text(picker,12,342)
+        picker.toggle=button(picker,110,310,188,"",function() openPicker(picker.slot,picker.side,not picker.custom) end)
+        picker.prevSlot=button(picker,12,390,82,"이전 부위",function() openPicker((picker.slot+15)%17+1,picker.side,true) end)
+        picker.nextSlot=button(picker,315,390,82,"다음 부위",function() openPicker(picker.slot%17+1,picker.side,true) end)
+        picker.reset=button(picker,128,390,150,"추천 세트로 초기화",function()
+            settings.custom[picker.key]=nil
+            openPicker(picker.slot,picker.side,true)
+        end)
         picker.entries={}
         for i=1,10 do
             local b=button(picker,12,36+(i-1)*27,386,"",function(self)
+                if picker.custom then
+                    local updated={unpack(picker.gear)}
+                    updated[picker.slot]=self.id
+                    if picker.slot==15 and ns.customItems[ns.classes[classIndex].token][self.id][3]==4 then updated[16]=0 end
+                    settings.custom[picker.key]=updated
+                    openPicker(picker.slot,picker.side,true)
+                    return
+                end
                 preview={slot=picker.slot,side=picker.side,id=self.id}
                 picker:Hide();redraw()
             end)
@@ -72,12 +95,29 @@ local function openPicker(slot,side)
             for i,b in ipairs(self.entries) do
                 b.id=self.ids[(self.page-1)*10+i]
                 if b.id then
-                    b:SetText(string.format("%d위  |  %.2f EP  |  %s",self.ranks[b.id],ns.itemEP[role][b.id],ns.slotItemName(self.slot,b.id)));b:Show()
+                    b:SetText(string.format("%d위  |  %.2f EP  |  %s",self.ranks[b.id],ns.itemEP[role][b.id],ns.slotItemName(self.slot,b.id))..(self.custom and string.format("  |  적중 %.1f%%",(ns.itemHit[b.id] or 0)/10) or ""));b:Show()
                 else b:Hide() end
             end
         end
         button(picker,12,310,75,"이전",function() picker.page=picker.page-1;picker:render() end)
         button(picker,323,310,75,"다음",function() picker.page=picker.page+1;picker:render() end)
+    end
+    picker.custom=custom and gear~=nil
+    picker.key,picker.gear=key,gear
+    picker.toggle:SetText(picker.custom and "측정 후보로 돌아가기" or "커스텀 · 전체 EP 순위")
+    if gear then picker.toggle:Enable() else picker.toggle:Disable() end
+    picker.summary:SetText("")
+    for _,b in ipairs({picker.prevSlot,picker.nextSlot,picker.reset}) do
+        if picker.custom then b:Show() else b:Hide() end
+    end
+    if picker.custom then
+        local hit=0
+        for _,id in ipairs(gear) do hit=hit+(ns.itemHit[id] or 0) end
+        local score=ns.customScore(role,gear,activeRank)
+        local unit=role=="bear" and "TMI" or (role=="restoration" or role=="druidHeal") and "HPS" or "DPS"
+        picker.summary:SetText(string.format("커스텀 · %s · 장비 적중 %.1f%% · %s\n현재 부위 · %s",
+            side==1 and c.material.."만" or "혼합",hit/10,score and string.format("%.1f %s",score,unit) or unit.." 미측정",
+            gear[slot]>0 and ns.slotItemName(slot,gear[slot]) or "비어 있음"))
     end
     picker.ranks=ranks
     picker.slot,picker.side,picker.ids,picker.page=slot,side,ids,1
@@ -294,6 +334,7 @@ redraw=function()
         local pin=settings.pins[side]
         local r=left
         if side==2 then r=right end
+        displayed[side]=r and r.row.gear
         local rankLabel=preview and preview.side==side and "미리보기" or "측정 세트 1위"
         frame.head[side]:SetText((side==1 and mode or "혼합 허용")..(pin and " ◆" or "")..(r and string.format(" · %s · %.1f %s",rankLabel,r.score,unit) or ""))
         frame.status[side]:SetText(limit and (ns.planStatus(r,side==1 and c or nil)..(r and string.format(" · %.1f / %.1f%%",r.hit,query.target)..(r.hit>query.target and string.format(" · %.1f%%p 초과",r.hit-query.target) or "") or "")) or (r and "치유 기준" or "조건에 맞는 후보 없음"))

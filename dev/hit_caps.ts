@@ -4,6 +4,15 @@ import { armorSlots, catalog, type Item } from "./catalog.ts";
 
 const db = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const output = ["local _,ns=...", "ns.hitCaps={}"];
+// Slot and equipment restrictions for the in-game custom EP picker.
+output.push("ns.customItems={}");
+for (const [token, classId] of [["SHAMAN", 7], ["DRUID", 11]] as const) {
+  output.push(`ns.customItems.${token}={`);
+  for (const i of catalog(db, classId)) {
+    output.push(`[${i.id}]={${[i.type,i.armor,i.hand,i.weapon,i.category,+i.unique,+i.rep,i.set].join(",")}},`);
+  }
+  output.push("}");
+}
 for (const [role, classId, tierStart] of [
   ["enhancement",7,227017], ["elemental",7,227001], ["cat",11,0], ["balance",11,0],
 ] as const) {
