@@ -143,6 +143,27 @@ export function search(items: Item[], spec: Spec) {
             (a, b) =>
               b.value - a.value || a.ids.join().localeCompare(b.ids.join()),
           );
+        // Keep the highest-EP legal set at 3% (or the nearest feasible tenth above).
+        if (spec === "enhancement") {
+          let states = new Map([[0, { value: 0, ids: [] as number[] }]]);
+          for (const options of group) {
+            const best = new Map<number, Option>();
+            for (const option of options)
+              if (!best.has(option.hit)) best.set(option.hit, option);
+            const next = new Map<number, { value: number; ids: number[] }>();
+            for (const [hit, state] of states) for (const option of best.values()) {
+              const total = hit + option.hit, value = state.value + option.value;
+              if (total < 40 && value > (next.get(total)?.value ?? -Infinity))
+                next.set(total, { value, ids: [...state.ids, ...option.ids] });
+            }
+            states = next;
+          }
+          const first = [...states.keys()].filter(hit => hit >= 30).sort((a,b) => a-b)[0];
+          if (first !== undefined) {
+            const gear = states.get(first)!.ids;
+            gears.set(gear.join(), gear);
+          }
+        }
         function improve(initial: Option[], pinned = -1) {
           const fit = initial.slice();
           for (let pass = 0; pass < 3; pass++) {

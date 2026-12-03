@@ -1917,3 +1917,25 @@ do local r=ns.druidSets.cat[44].bench;r.ranks=r.ranks or {};r.ranks[3]={405.3241
 do local r=ns.druidSets.cat[65].bench;r.ranks=r.ranks or {};r.ranks[3]={408.0057,0.3087} end
 do local r=ns.druidSets.cat[8].bench;r.ranks=r.ranks or {};r.ranks[3]={415.9897,0.3198} end
 do local r=ns.druidSets.cat[9].bench;r.ranks=r.ranks or {};r.ranks[3]={413.6329,0.3196} end
+
+-- Independently measured 3% gear-hit candidates, using the bundled reference revision.
+do
+local rows=ns.data.sets.enhancement
+rows[#rows+1]={gear={252605,15411,11722,272411,11726,17714,14615,272410,252606,14616,22433,272406,18537,272437,18538,0,22395},mail=true,rep=false,tier=false,perf=813.09,se=1.04,heal=0,stats={3073,299,232,289,301,211,1355,365.3,180.3,56,5755,5,5,1.1,31.99,25.89,40,0,0},bonuses={"Bloodmail Regalia (2pc)"}}
+rows[#rows].ranks={[6]={852.18,1.04}}
+rows[#rows+1]={gear={252605,15411,227019,272411,11726,227017,227022,272410,252606,14616,22433,272406,18537,272437,18538,0,22395},mail=true,rep=false,tier=true,perf=826.99,se=1,heal=0,stats={3137,309,232,299,299,201,1335,390.7,205.7,64,5725,5,5,2.1,31.99,25.85,40,0,0},bonuses={"The Five Thunders (2pc)","The Five Thunders (3pc)"}}
+rows[#rows].ranks={[6]={866.72,1.03}}
+rows[#rows+1]={gear={252605,15411,11722,18496,11726,17714,14615,272410,252606,14616,19325,272406,18537,272437,18538,0,22395},mail=true,rep=true,tier=false,perf=816.95,se=1.02,heal=0,stats={3000,299,232,289,304,211,1372,339.2,154.2,56,5800,5,5,1.1,32.99,26.94,40,0,0},bonuses={"Bloodmail Regalia (2pc)"}}
+rows[#rows].ranks={[6]={858.08,1.07}}
+rows[#rows+1]={gear={252605,15411,227019,18496,227024,227017,227022,272410,252606,14616,19325,272406,18537,272437,18538,0,22395},mail=true,rep=true,tier=true,perf=840.74,se=1.03,heal=0,stats={3050,309,216,298,321,201,1371,388.3,203.3,64,6055,5,5,2.1,31.67,26.72,40,0,0},bonuses={"The Five Thunders (2pc)","The Five Thunders (3pc)","The Five Thunders (4pc)"}}
+rows[#rows].ranks={[6]={881.04,1.04}}
+rows[#rows+1]={gear={252605,15411,19050,272411,252484,17714,14615,18405,252606,14616,22433,272406,18537,272437,18538,0,22395},mail=false,rep=false,tier=false,perf=828.85,se=1.01,heal=0,stats={2555,282,236,261,315,201,1335,390.5,205.5,56,5965,5,5,1.1,33.69,27.62,40,0,0},bonuses={"Bloodmail Regalia (2pc)"}}
+rows[#rows].ranks={[6]={868.95,1.04}}
+rows[#rows+1]={gear={252605,15411,227019,272411,252484,227017,227022,18405,252606,14616,22433,272406,18537,272437,18538,0,22395},mail=false,rep=false,tier=true,perf=835.7,se=1.05,heal=0,stats={2800,301,236,278,318,201,1338,400.4,215.4,64,6010,5,5,2.1,32.69,26.67,40,0,0},bonuses={"The Five Thunders (2pc)","The Five Thunders (3pc)"}}
+rows[#rows].ranks={[6]={877.74,1.02}}
+rows[#rows+1]={gear={252605,15411,19050,18496,252484,17714,14615,18405,252606,14616,19325,272406,18537,272437,18538,0,22395},mail=false,rep=true,tier=false,perf=833.25,se=1.01,heal=0,stats={2482,282,236,261,318,201,1352,364.4,179.4,56,6010,5,5,1.1,34.69,28.67,40,0,0},bonuses={"Bloodmail Regalia (2pc)"}}
+rows[#rows].ranks={[6]={872.73,1.05}}
+rows[#rows+1]={gear={252605,15411,227019,18496,252484,227017,227022,18405,252606,14616,19325,272406,18537,272437,18538,0,22395},mail=false,rep=true,tier=true,perf=839.47,se=1.04,heal=0,stats={2727,301,236,278,320,201,1354,374,189,64,6040,5,5,2.1,33.69,27.71,40,0,0},bonuses={"The Five Thunders (2pc)","The Five Thunders (3pc)"}}
+rows[#rows].ranks={[6]={881.19,1.04}}
+table.sort(rows,function(a,b) return a.perf>b.perf end)
+end

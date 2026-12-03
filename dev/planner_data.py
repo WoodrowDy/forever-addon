@@ -92,7 +92,22 @@ def pairs(group):
                 for b in ([0] if catalog[a]['hand']==4 else [0,*offhands]) if compatible(a,b)]
     return [(i,) for i in by_type[group]]
 
+# Each worker uses the same sorted candidates. Only the measurement calls are partitioned.
+stage = sys.argv[3] if len(sys.argv)>3 else "local"
+parts = 8
+part = int(sys.argv[5]) if stage in ("baseline","final") else None
+if part is not None and not 0 <= part < parts: raise ValueError("invalid shard")
+def read_parts(prefix, role):
+    records = {}
+    for n in range(parts):
+        for gear, metric in json.loads(Path(f"{prefix}-{role}-{n}.json").read_text()):
+            key=tuple(gear)
+            if key in records: raise ValueError("duplicate gear in shard results")
+            records[key]=metric
+    return records
+
 for role,base in zip(roles,bases):
+    if part is not None and role != sys.argv[4]: continue
     states = {(0,0):(0,())}
     for group in range(1,15):
         slot=group-1
@@ -144,7 +159,15 @@ for role,base in zip(roles,bases):
                             total = rest + fit[j][1]
                         pinned_sets.add(tuple(i for option, _ in fit for i in option))
         candidates = sorted(pinned_sets)
-    metrics=measure(Path(sys.argv[1]).resolve().parents[2], Path(sys.argv[2]).resolve(),role,candidates,dps_iterations)
+    checkout=Path(sys.argv[1]).resolve().parents[2]
+    helper=Path(sys.argv[2]).resolve()
+    if stage=="baseline":
+        records=measure(checkout,helper,role,candidates[part::parts],dps_iterations)
+        Path(f"baseline-{role}-{part}.json").write_text(json.dumps(list(records.items())))
+        continue
+    metrics=(measure(checkout,helper,role,candidates,dps_iterations) if stage=="local"
+             else read_parts("baseline",role))
+    if set(metrics)!=set(candidates): raise ValueError("incomplete baseline candidates")
     if role in ("balance", "cat"):
         extra = set()
         targets = (130, 170) if role == "balance" else (40, 80)
@@ -174,22 +197,29 @@ for role,base in zip(roles,bases):
                                     gear[other] = max(matches, key=lambda i: ep(role, i))
                             extra.add(tuple(gear))
         fresh = sorted(extra - set(candidates))
-        if fresh:
-            metrics.update(measure(Path(sys.argv[1]).resolve().parents[2], Path(sys.argv[2]).resolve(),
-                                   role, fresh, dps_iterations))
-            candidates = sorted(metrics)
-        reference_rank = int(TALENTS[role].split('-')[0][5])
-        by_rank = []
-        for rank in range(3):
-            by_rank.append(metrics if rank == reference_rank else measure(
-                Path(sys.argv[1]).resolve().parents[2], Path(sys.argv[2]).resolve(),
-                role, candidates, dps_iterations, rank=rank))
-        for gear, result in metrics.items():
-            result['ranks'] = [[m[gear]['dps'], m[gear]['se']] for m in by_rank]
+        candidates=sorted(set(candidates) | set(fresh))
+    if stage=="assemble":
+        metrics=read_parts("final",role)
+        if set(metrics)!=set(candidates): raise ValueError("incomplete final candidates")
+    else:
+        if stage=="final": candidates=candidates[part::parts]
+        missing=[gear for gear in candidates if gear not in metrics]
+        if missing: metrics.update(measure(checkout,helper,role,missing,dps_iterations))
+        metrics={gear:metrics[gear] for gear in candidates}
+        if role in ("balance","cat"):
+            reference_rank=int(TALENTS[role].split('-')[0][5])
+            by_rank=[metrics if rank==reference_rank else measure(checkout,helper,role,candidates,
+                     dps_iterations,rank=rank) for rank in range(3)]
+            for gear,result in metrics.items():
+                result['ranks']=[[m[gear]['dps'],m[gear]['se']] for m in by_rank]
+        if stage=="final":
+            Path(f"final-{role}-{part}.json").write_text(json.dumps(list(metrics.items())))
+            continue
     print(role,len(metrics),flush=True)
     # Ship only benchmarked finalists.
     rows=['{gear='+lua(g)+',perf='+str(round(sum(ep(role,i) for i in g),4))+',bench='+lua(metrics[g])+'}' for g in sorted(candidates,key=lambda g:(-sum(ep(role,i) for i in g),g))]
     out.append('ns.druidSets.'+role+'={\n'+',\n'.join(rows)+'\n}')
+if part is not None: sys.exit(0)
 for i in sorted(ids-shared):
     x=db[i]
     detail=catalog[i]['source']

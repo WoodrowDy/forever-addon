@@ -268,3 +268,17 @@ for i=2,#candidates do assert(ns.itemEP.enhancement[candidates[i-1]]>=ns.itemEP.
 assert(ns.customScore("enhancement",gear,5)==base.score)
 for _,id in ipairs(ns.customOptions(shaman,"enhancement",{},true,gear,3)) do assert(ns.data.items[id][3]==3) end
 print("OK: custom enhancement shoulder options",#candidates)
+
+for _,noRep in ipairs({true,false}) do
+    for _,noTier in ipairs({true,false}) do
+        local found={}
+        for _,r in ipairs(ns.planRows("enhancement")) do
+            if r.ranks and r.ranks[6] and not (noRep and r.rep) and not (noTier and r.tier) then
+                local hit=0
+                for _,id in ipairs(r.gear) do hit=hit+(ns.itemHit[id] or 0) end
+                if hit>=30 and hit<40 then found[r.mail]=true end
+            end
+        end
+        assert(found[true] and found[false],"missing measured 3% enhancement candidates")
+    end
+end

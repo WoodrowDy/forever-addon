@@ -88,8 +88,13 @@ jobs:
           name: rank-input
           path: rank-input/
           retention-days: 1
-  druid:
+  druid_baseline:
     needs: measure
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [balance, cat, bear, druidHeal]
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -101,13 +106,62 @@ jobs:
         with:
           name: rank-input
       - run: chmod +x measure
-      - uses: actions/cache@v4
+      - run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure baseline ${{ matrix.role }} ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
         with:
-          path: .sim-cache
-          key: sim-v1-${{ hashFiles('measure') }}-druid-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: sim-v1-${{ hashFiles('measure') }}-druid-
-      - name: Measure druid candidate sets
-        run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure
+          name: baseline-${{ matrix.role }}-${{ matrix.part }}
+          path: baseline-*.json
+          if-no-files-found: error
+  druid_final:
+    needs: [measure, druid_baseline]
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [balance, cat, bear, druidHeal]
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: rank-input
+      - run: chmod +x measure
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: baseline-${{ matrix.role }}-*
+          merge-multiple: true
+      - run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure final ${{ matrix.role }} ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-${{ matrix.role }}-${{ matrix.part }}
+          path: final-*.json
+          if-no-files-found: error
+  druid:
+    needs: [measure, druid_final]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: rank-input
+      - run: chmod +x measure
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: baseline-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: final-*
+          merge-multiple: true
+      - run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure assemble
       - name: Calculate hit caps
         run: node dev/hit_caps.ts upstream/assets/database/db.json
       - name: Confirm close finalists
