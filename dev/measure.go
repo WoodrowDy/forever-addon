@@ -72,8 +72,25 @@ func saveMeasurement(path string, m Measurement) {
 	}
 }
 
+// Each helper process appends one line so parallel workers report counts together.
+func reportCacheCounts(hits, misses int) {
+	path := os.Getenv("BISFIT_SIM_STATS")
+	if path == "" {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		panic(err)
+	}
+	defer file.Close()
+	if _, err := fmt.Fprintf(file, "%d\t%d\n", hits, misses); err != nil {
+		panic(err)
+	}
+}
+
 func main() {
 	dir := cacheDirectory()
+	hits, misses := 0, 0
 	sim.RegisterAll()
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 65536), 4<<20)
@@ -88,10 +105,12 @@ func main() {
 					if err := encoder.Encode(m); err != nil {
 						panic(err)
 					}
+					hits++
 					continue
 				}
 			}
 		}
+		misses++
 		req := &proto.RaidSimRequest{}
 		if err := protojson.Unmarshal(scanner.Bytes(), req); err != nil {
 			panic(err)
@@ -127,4 +146,5 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	reportCacheCounts(hits, misses)
 }

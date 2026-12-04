@@ -1,0 +1,46 @@
+name: Cache simulation requests
+description: Retain previous requests for this simulator and group of gear sets.
+inputs:
+  bucket:
+    description: Stable job and shard identifier
+    required: true
+  role:
+    description: Set to shaman for both DPS roles, or an individual druid role
+    required: false
+    default: none
+  snapshot:
+    description: Version of the inputs to this refresh
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: worker
+      uses: actions/cache@v4
+      with:
+        path: .sim-cache
+        key: sim-v2-${{ hashFiles('measure') }}-${{ inputs.bucket }}-${{ inputs.snapshot }}
+        restore-keys: sim-v2-${{ hashFiles('measure') }}-${{ inputs.bucket }}-
+
+    # Overlay small selected-run snapshots when this full worker is not up-to-date.
+    # The simulator indexes each file by its binary and complete request.
+    - name: Import selected enhancement runs
+      if: steps.worker.outputs.cache-hit != 'true' && inputs.role == 'shaman'
+      uses: actions/cache/restore@v4
+      with:
+        path: .sim-cache
+        key: sim-v2-${{ hashFiles('measure') }}-selected-enhancement-
+        restore-keys: sim-v2-${{ hashFiles('measure') }}-selected-enhancement-
+    - name: Import selected elemental runs
+      if: steps.worker.outputs.cache-hit != 'true' && inputs.role == 'shaman'
+      uses: actions/cache/restore@v4
+      with:
+        path: .sim-cache
+        key: sim-v2-${{ hashFiles('measure') }}-selected-elemental-
+        restore-keys: sim-v2-${{ hashFiles('measure') }}-selected-elemental-
+    - name: Import selected druid runs
+      if: steps.worker.outputs.cache-hit != 'true' && (inputs.role == 'balance' || inputs.role == 'cat')
+      uses: actions/cache/restore@v4
+      with:
+        path: .sim-cache
+        key: sim-v2-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-
+        restore-keys: sim-v2-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-

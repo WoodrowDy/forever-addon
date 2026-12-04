@@ -12,6 +12,7 @@ permissions:
   contents: read
 env:
   BISFIT_SIM_CACHE: .sim-cache
+  BISFIT_SIM_STATS: .sim-counts.tsv
 jobs:
   inputs:
     runs-on: ubuntu-latest
@@ -29,17 +30,33 @@ jobs:
           persist-credentials: false
       - id: input
         env:
-          CONFIG: ${{ hashFiles('dev/**', 'Classes/**', 'Planner.lua', '.github/workflows/refresh.yml') }}
+          # Include every generator input, including Lua used to select finalists.
+          # UI, tests and ZIP tooling are exercised again when restoring the result.
+          CONFIG: >-
+            ${{ hashFiles('dev/reference/**', 'dev/self_buff*', 'dev/measure.go',
+                'dev/catalog.ts', 'dev/druid_catalog.ts', 'dev/search.ts', 'dev/refresh.ts',
+                'dev/rank_shards.py', 'dev/shard.py', 'dev/planner_data.py', 'dev/role_benchmarks.py',
+                'dev/hit_caps.ts', 'dev/confirm_dps.py', 'dev/close_sets.lua',
+                'Compare.lua', 'Planner.lua', 'Classes/**', '.github/actions/build-measure/**') }}
         run: |
           revision=$(git -C upstream rev-parse HEAD)
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
-          echo "key=bisfit-verified-v1-$revision-$CONFIG" >> "$GITHUB_OUTPUT"
+          echo "key=bisfit-verified-v2-$revision-$CONFIG" >> "$GITHUB_OUTPUT"
       - id: probe
         uses: actions/cache/restore@v4
         with:
           path: verified-data
           key: ${{ steps.input.outputs.key }}
           lookup-only: true
+      - name: Report verified data lookup
+        env:
+          CACHE_HIT: ${{ steps.probe.outputs.cache-hit }}
+        run: |
+          if [[ "$CACHE_HIT" == "true" ]]; then
+            echo 'Verified data found. All simulation jobs will be skipped.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Verified data not found. Workers will reuse matching individual requests.' >> "$GITHUB_STEP_SUMMARY"
+          fi
   measure:
     needs: inputs
     if: needs.inputs.outputs.hit != 'true'
@@ -55,29 +72,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/build-measure
+      - uses: ./.github/actions/cache-measurements
         with:
-          go-version-file: upstream/go.mod
-          cache-dependency-path: upstream/go.sum
-      - name: Install build tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y protobuf-compiler lua5.1
-          cd upstream
-          go install google.golang.org/protobuf/cmd/protoc-gen-go@$(go list -m -f '{{.Version}}' google.golang.org/protobuf)
-      - name: Build the simulator adapter
-        working-directory: upstream
-        run: |
-          make sim/core/proto/api.pb.go
-          go build -tags=with_db -o "$RUNNER_TEMP/measure" ../dev/measure.go
-      - run: cp "$RUNNER_TEMP/measure" ./measure
-      - uses: actions/cache@v4
-        with:
-          path: .sim-cache
-          key: sim-v1-${{ hashFiles('measure') }}-shaman-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: sim-v1-${{ hashFiles('measure') }}-shaman-
+          bucket: shaman-base
+          role: shaman
+          snapshot: ${{ needs.inputs.outputs.key }}
       - name: Measure shaman candidate sets
         run: node dev/refresh.ts upstream ./measure
+      - run: bash dev/cache_summary.sh
       - run: |
           mkdir -p rank-input/upstream/assets/database
           cp measure rank-input/
@@ -89,7 +92,7 @@ jobs:
           path: rank-input/
           retention-days: 1
   druid_baseline:
-    needs: measure
+    needs: [inputs, measure]
     strategy:
       fail-fast: false
       matrix:
@@ -106,14 +109,20 @@ jobs:
         with:
           name: rank-input
       - run: chmod +x measure
+      - uses: ./.github/actions/cache-measurements
+        with:
+          bucket: druid-baseline-${{ matrix.role }}-${{ matrix.part }}
+          role: ${{ matrix.role }}
+          snapshot: ${{ needs.inputs.outputs.key }}
       - run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure baseline ${{ matrix.role }} ${{ matrix.part }}
+      - run: bash dev/cache_summary.sh
       - uses: actions/upload-artifact@v4
         with:
           name: baseline-${{ matrix.role }}-${{ matrix.part }}
           path: baseline-*.json
           if-no-files-found: error
   druid_final:
-    needs: [measure, druid_baseline]
+    needs: [inputs, measure, druid_baseline]
     strategy:
       fail-fast: false
       matrix:
@@ -134,14 +143,21 @@ jobs:
         with:
           pattern: baseline-${{ matrix.role }}-*
           merge-multiple: true
+      - uses: ./.github/actions/cache-measurements
+        if: matrix.role == 'balance' || matrix.role == 'cat'
+        with:
+          bucket: druid-final-${{ matrix.role }}-${{ matrix.part }}
+          role: ${{ matrix.role }}
+          snapshot: ${{ needs.inputs.outputs.key }}
       - run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure final ${{ matrix.role }} ${{ matrix.part }}
+      - run: bash dev/cache_summary.sh
       - uses: actions/upload-artifact@v4
         with:
           name: final-${{ matrix.role }}-${{ matrix.part }}
           path: final-*.json
           if-no-files-found: error
   druid:
-    needs: [measure, druid_final]
+    needs: [inputs, measure, druid_final]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -164,10 +180,15 @@ jobs:
       - run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure assemble
       - name: Calculate hit caps
         run: node dev/hit_caps.ts upstream/assets/database/db.json
+      - uses: ./.github/actions/cache-measurements
+        with:
+          bucket: confirm
+          snapshot: ${{ needs.inputs.outputs.key }}
       - name: Confirm close finalists
         run: |
           sudo apt-get install -y lua5.1
           python3 dev/confirm_dps.py upstream ./measure
+      - run: bash dev/cache_summary.sh
       - uses: actions/upload-artifact@v4
         with:
           name: druid-results
@@ -176,7 +197,7 @@ jobs:
             HitCaps.lua
             ConfirmedDPS.lua
   ranks:
-    needs: measure
+    needs: [inputs, measure]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
@@ -191,12 +212,13 @@ jobs:
         with:
           name: rank-input
       - run: chmod +x measure
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/cache-measurements
         with:
-          path: .sim-cache
-          key: sim-v1-${{ hashFiles('measure') }}-rank-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: sim-v1-${{ hashFiles('measure') }}-rank-${{ matrix.shard }}-
+          bucket: rank-${{ matrix.shard }}
+          role: shaman
+          snapshot: ${{ needs.inputs.outputs.key }}
       - run: python3 dev/rank_shards.py ${{ matrix.shard }} upstream ./measure
+      - run: bash dev/cache_summary.sh
       - uses: actions/upload-artifact@v4
         with:
           name: ranks-${{ matrix.shard }}

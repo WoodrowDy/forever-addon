@@ -116,6 +116,14 @@ local function plannerClick(label)
     end
     error("planner control missing: "..label)
 end
+local savedProfile=d.measurementProfile
+d.measurementProfile=nil
+plannerClick("조회")
+assert(BiSFitPlanner.criteria:find("이전 측정 조건",1,true))
+d.measurementProfile="self-buffs-v1"
+plannerClick("조회")
+assert(BiSFitPlanner.criteria:find("장비 + 자체 버프",1,true))
+d.measurementProfile=savedProfile
 plannerClick("드루이드");plannerClick("야성 · 곰")
 assert(BiSFitCharacter.profiles.bear.pins)
 plannerClick("주술사");plannerClick("드루이드")

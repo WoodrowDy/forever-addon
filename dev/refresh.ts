@@ -21,48 +21,12 @@ if (!/^[a-f0-9]{40}$/.test(revision))
   throw Error("A complete source revision is required");
 const items = catalog(json("assets/database/db.json"));
 const byId = new Map(items.map((i) => [i.id, i]));
-const iterations = 1600;
-const profiles: any = {},
-  builds: any = {};
-for (const spec of specs) {
-  const reference = spec === "restoration" ? "elemental" : spec;
-  const profile = JSON.parse(fs.readFileSync(path.join(root, "dev/reference", reference + ".json"), "utf8"));
-  profile.encounter.duration = spec === "restoration" ? 180 : 300;
-  profile.encounter.durationVariation = spec === "restoration" ? 0 : 60;
-  const p = profile.player;
-  p.race = "RaceTauren";
-  p.equipment = {};
-  delete p.itemSwap;
-  if (spec === "restoration") {
-    delete p.elementalShaman;
-    p.restorationShaman = { options: { classOptions: {} } };
-    // Only the indicated Restoration tree is needed by the LHW benchmark.
-    p.talentsString = "--5530000115513151";
-    p.rotation = {};
-    p.consumables = {};
-    p.buffs = {};
-    profile.raidBuffs = {};
-    profile.debuffs = {};
-  } else {
-    p.rotation.priorityList = p.rotation.priorityList.filter(
-      (row: any) => !row.action?.itemSwap,
-    );
-  }
-  builds[spec] = p.talentsString;
-  profiles[spec] = {
-    raid: {
-      parties: [{ players: [p], buffs: profile.partyBuffs ?? {} }],
-      buffs: profile.raidBuffs ?? {},
-      debuffs: profile.debuffs ?? {},
-    },
-    encounter: profile.encounter,
-    type: "SimTypeIndividual",
-    simOptions: {
-      iterations: spec === "restoration" ? 0 : iterations,
-      randomSeed: "251122",
-    },
-  };
-}
+const {measurementProfile, iterations, profiles} = JSON.parse(execFileSync("python3", [
+  path.join(root, "dev/self_buffs.py"), checkout,
+], {encoding: "utf8"}));
+const builds = Object.fromEntries(specs.map((spec) =>
+  [spec, profiles[spec].raid.parties[0].players[0].talentsString]
+));
 // Reuse the exact search profile for independent confirmation of close finalists.
 if (process.argv[5] === "--confirm") {
   const results = [];
@@ -105,6 +69,7 @@ console.log(
 );
 const bundle: any = {
   date: new Date().toISOString().slice(0, 10),
+  measurementProfile,
   revision,
   iterations,
   builds,

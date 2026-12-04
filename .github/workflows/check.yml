@@ -21,6 +21,8 @@ jobs:
           sudo apt-get install -y lua5.1
       - name: Test the bundled data and interface
         run: lua5.1 dev/test.lua
+      - name: Check self-buff measurement profiles
+        run: python3 dev/test_self_buffs.py
       - name: Package the addon
         run: python3 dev/package.py
       - uses: actions/upload-artifact@v4

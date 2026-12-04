@@ -7,27 +7,31 @@ import subprocess
 import sys
 from pathlib import Path
 
+from shard import gear_shard
+
 parts = 16
 base = Path('Data.lua')
 data = base.read_text()
 digest = hashlib.sha256(data.encode()).hexdigest()
-rows = []
+batches = [[] for _ in range(parts)]
 for role in ('enhancement', 'elemental'):
     section = data.split(role+'={{', 1)[1].split('={{', 1)[0]
     build = re.search('^'+role+'="([^"]+)"', data, re.M)[1]
     ref = int(build.split('-')[2][1:2] or '0')
     for index, gear in enumerate(re.findall(r'gear=\{([\d,]+)\}', section), 1):
-        rows.append((role,index,list(map(int,gear.split(','))),ref))
+        items = list(map(int, gear.split(',')))
+        batches[gear_shard(role, items, parts)].append((role, index, items, ref))
 
-if {r[0] for r in rows} != {'enhancement','elemental'}:
+if {r[0] for batch in batches for r in batch} != {'enhancement','elemental'}:
     raise ValueError('Missing shaman measurement rows')
 
 if sys.argv[1] == 'merge':
     output = []
     for part in range(parts):
         artifact = json.loads(Path(f'rank-{part}.json').read_text())
-        batch = rows[part::parts]
-        if artifact['source'] != digest or len(artifact['scores']) != len(batch):
+        batch = batches[part]
+        if (artifact.get('layout') != 'gear-v1' or artifact.get('part') != part
+                or artifact['source'] != digest or len(artifact['scores']) != len(batch)):
             raise ValueError('Rank shard does not match base data')
         for (role, index, _, ref), values in zip(batch,artifact['scores']):
             scores = []
@@ -44,7 +48,9 @@ if sys.argv[1] == 'merge':
     base.write_text(data+'\n'+'\n'.join(output)+'\n')
 else:
     part = int(sys.argv[1])
-    batch = rows[part::parts]
+    if not 0 <= part < parts:
+        raise ValueError('Invalid shard')
+    batch = batches[part]
     scores = [{} for _ in batch]
     for rank in range(6):
         picks = [(i,{'spec':role,'gear':gear}) for i,(role,_,gear,ref) in enumerate(batch) if rank!=ref]
@@ -56,4 +62,4 @@ else:
         results = proc.stdout.splitlines()
         if len(results)!=len(picks): raise ValueError('Incomplete rank shard')
         for (i,_), line in zip(picks,results): scores[i][rank]=json.loads(line)
-    Path(f'rank-{part}.json').write_text(json.dumps({'source':digest,'scores':scores}))
+    Path(f'rank-{part}.json').write_text(json.dumps({'layout':'gear-v1','part':part,'source':digest,'scores':scores}))

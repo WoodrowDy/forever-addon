@@ -7,6 +7,7 @@ import re
 import sys
 from pathlib import Path
 
+from shard import gear_shard
 from role_benchmarks import TALENTS, BEAR_ITERATIONS, measure, shortlist
 
 root = Path(__file__).resolve().parents[1]
@@ -102,6 +103,7 @@ def read_parts(prefix, role):
     for n in range(parts):
         for gear, metric in json.loads(Path(f"{prefix}-{role}-{n}.json").read_text()):
             key=tuple(gear)
+            if gear_shard(role, gear, parts) != n: raise ValueError("wrong gear shard")
             if key in records: raise ValueError("duplicate gear in shard results")
             records[key]=metric
     return records
@@ -162,7 +164,8 @@ for role,base in zip(roles,bases):
     checkout=Path(sys.argv[1]).resolve().parents[2]
     helper=Path(sys.argv[2]).resolve()
     if stage=="baseline":
-        records=measure(checkout,helper,role,candidates[part::parts],dps_iterations)
+        assigned = [gear for gear in candidates if gear_shard(role, gear, parts) == part]
+        records=measure(checkout,helper,role,assigned,dps_iterations)
         Path(f"baseline-{role}-{part}.json").write_text(json.dumps(list(records.items())))
         continue
     metrics=(measure(checkout,helper,role,candidates,dps_iterations) if stage=="local"
@@ -202,7 +205,8 @@ for role,base in zip(roles,bases):
         metrics=read_parts("final",role)
         if set(metrics)!=set(candidates): raise ValueError("incomplete final candidates")
     else:
-        if stage=="final": candidates=candidates[part::parts]
+        if stage=="final":
+            candidates = [gear for gear in candidates if gear_shard(role, gear, parts) == part]
         missing=[gear for gear in candidates if gear not in metrics]
         if missing: metrics.update(measure(checkout,helper,role,missing,dps_iterations))
         metrics={gear:metrics[gear] for gear in candidates}

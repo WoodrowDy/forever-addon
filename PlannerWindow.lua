@@ -491,7 +491,8 @@ redraw=function()
         end
     end
     if #changed>0 then criteria=criteria.."\n교체 부위 · "..table.concat(changed,", ") end
-    frame.criteria=criteria..confirmation.."\n등록 후보 내 비교 · 데이터 "..ns.data.date
+    local profile=ns.data.measurementProfile=="self-buffs-v1" and "장비 + 자체 버프" or "이전 측정 조건"
+    frame.criteria=criteria..confirmation.."\n"..profile.." · 등록 후보 내 비교 · 데이터 "..ns.data.date
     frame.conditions:SetText(frame.criteria)
     frame.summary:SetText((delta:gsub("^ · ","")))
     frame.footer:SetText(string.format("현재 조건의 측정 후보 · %s %d조합 / 혼합 %d조합 · 좌클릭 교체 · 우클릭 해당 열 고정/해제",mode,leftCount,rightCount))

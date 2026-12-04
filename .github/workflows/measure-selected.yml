@@ -1,0 +1,87 @@
+name: Measure selected BiSFit gear sets
+on:
+  workflow_dispatch:
+    inputs:
+      role:
+        description: DPS specialization
+        required: true
+        type: choice
+        options: [enhancement, elemental, balance, cat]
+      rank:
+        description: 'Hit talent points (shaman 0–5, druid 0–2)'
+        type: string
+        required: true
+        default: '0'
+      start:
+        description: First row in the bundled specialization dataset (starts at 1)
+        type: string
+        required: true
+        default: '1'
+      count:
+        description: Number of consecutive gear sets (1–32)
+        type: string
+        required: true
+        default: '2'
+      upstream_ref:
+        description: Same WoWSims commit or branch as the full refresh
+        type: string
+        default: master
+        required: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+concurrency:
+  group: bisfit-selected-${{ github.ref }}-${{ inputs.role }}
+  queue: max
+env:
+  BISFIT_SIM_CACHE: .sim-cache
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: wowsims/forever
+          ref: ${{ inputs.upstream_ref }}
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: ./.github/actions/build-measure
+      - run: sudo apt-get install -y lua5.1
+      - name: Restore measured sets for this specialization
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .sim-cache
+          key: sim-v2-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sim-v2-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-
+      - name: Measure selected gear
+        id: measured
+        env:
+          ROLE: ${{ inputs.role }}
+          RANK: ${{ inputs.rank }}
+          FIRST: ${{ inputs.start }}
+          COUNT: ${{ inputs.count }}
+          BISFIT_SIM_STATS: ${{ runner.temp }}/selected-stats.tsv
+        run: |
+          python3 dev/selected_measure.py upstream ./measure "$ROLE" "$RANK" \
+            --start "$FIRST" --count "$COUNT" --output selected-results.json | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "misses=$(jq -r '.cache_misses' selected-results.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@v4
+        if: steps.measured.outputs.misses != '0'
+        with:
+          path: .sim-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selected-${{ inputs.role }}-${{ inputs.rank }}-${{ inputs.start }}
+          path: selected-results.json
+          if-no-files-found: error

@@ -5,6 +5,8 @@ import math
 from pathlib import Path
 import subprocess
 
+from self_buffs import equipment_rotation
+
 TALENTS = {'balance':'5232220115501351--5053','cat':'050021-53200032123012125001-055',
            'bear':'050022-5023030212310112501-055','druidHeal':''}
 SPECS = {'balance':('balance','balanceDruid'),'cat':('feralcat','feralCatDruid'),
@@ -37,11 +39,11 @@ def measure(checkout, helper, role, gears, dps_iterations, seed=251125, rank=Non
         balance = trees[0].ljust(6, '0')
         trees[0] = balance[:5] + str(rank) + balance[6:]
         player['talentsString'] = '-'.join(trees)
-    raid={'parties':[{'players':[player]}]}
+    # WoWSims models Mark via a raid flag. Only this druid is present; form auras
+    # are supplied by its learned talents and never set a second time here.
+    raid={'parties':[{'players':[player]}], 'buffs':{'markOfTheWild':True}}
     if role!='druidHeal':
-        player['rotation']=json.loads((reference/f'{folder}.json').read_text())
-        for key in ('priorityList','prepullActions'):
-            player['rotation'][key]=[a for a in player['rotation'].get(key,[]) if 'itemSwap' not in a.get('action',{})]
+        player['rotation']=equipment_rotation(json.loads((reference/f'{folder}.json').read_text()), checkout)
     if role=='bear':
         raid['tanks']=[{'type':'Player','index':0}]
         player['healingModel']={'burstWindow':6,'hps':5000,'cadenceSeconds':2}
