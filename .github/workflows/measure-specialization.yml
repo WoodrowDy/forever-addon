@@ -1,0 +1,167 @@
+name: 전문화별 장비 측정
+on:
+  workflow_call:
+    inputs:
+      class_id:
+        required: true
+        type: string
+      role:
+        required: true
+        type: string
+      snapshot:
+        required: true
+        type: string
+      revision:
+        required: true
+        type: string
+      is_dps:
+        required: true
+        type: boolean
+permissions:
+  contents: read
+env:
+  BISFIT_SIM_CACHE: .sim-cache
+  BISFIT_SIM_STATS: .sim-counts.tsv
+  CLASS_ID: ${{ inputs.class_id }}
+  ROLE: ${{ inputs.role }}
+  REVISION: ${{ inputs.revision }}
+  BASE_PREFIX: ${{ inputs.class_id == 'shaman' && 'shaman-base' || 'baseline' }}
+
+jobs:
+  baseline:
+    name: 기본 장비 측정 (분할 ${{ fromJSON('[1,2,3,4,5,6,7,8]')[matrix.part] }}/8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - name: 애드온 소스 받기
+        uses: actions/checkout@v4
+      - name: 측정 엔진과 캐시 준비
+        uses: ./.github/actions/prepare-worker
+        with:
+          class_id: ${{ inputs.class_id }}
+          role: ${{ inputs.role }}
+          stage: baseline
+          part: ${{ matrix.part }}
+          snapshot: ${{ inputs.snapshot }}
+      - name: 기본 장비 측정
+        run: |
+          if [[ "$CLASS_ID" == shaman ]]; then
+            node dev/refresh.ts upstream ./measure "$REVISION" --role-base "$ROLE" "$PART"
+          else
+            python3 dev/planner_data.py upstream/assets/database/db.json ./measure baseline "$ROLE" "$PART"
+          fi
+      - name: 측정 건수 기록
+        run: bash dev/cache_summary.sh
+      - name: 기본 측정 결과 저장
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BASE_PREFIX }}-${{ inputs.role }}-${{ matrix.part }}
+          path: ${{ env.BASE_PREFIX }}-${{ inputs.role }}-${{ matrix.part }}.json
+          if-no-files-found: error
+
+  followup:
+    name: >-
+      ${{ inputs.class_id == 'shaman' && '후속 장비 측정' ||
+          (inputs.is_dps && format('후속 장비 측정 (분할 {0}/8)', fromJSON('[1,2,3,4,5,6,7,8]')[matrix.part]) ||
+           '후속 장비 측정 · 기본 결과 사용') }}
+    needs: baseline
+    if: inputs.class_id == 'shaman' || inputs.is_dps
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.class_id == 'shaman' && '[0]' || '[0,1,2,3,4,5,6,7]') }}
+    env:
+      PART: ${{ matrix.part }}
+      RESULT: ${{ inputs.class_id == 'shaman' && format('shaman-role-{0}', inputs.role) || format('followup-{0}-{1}', inputs.role, matrix.part) }}
+    steps:
+      - name: 애드온 소스 받기
+        uses: actions/checkout@v4
+      - name: 측정 엔진과 캐시 준비
+        uses: ./.github/actions/prepare-worker
+        with:
+          class_id: ${{ inputs.class_id }}
+          role: ${{ inputs.role }}
+          stage: followup
+          part: ${{ matrix.part }}
+          snapshot: ${{ inputs.snapshot }}
+      - name: 이 전문화의 기본 결과 받기
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ env.BASE_PREFIX }}-${{ inputs.role }}-*
+          merge-multiple: true
+      - name: 후속 장비 측정
+        run: |
+          if [[ "$CLASS_ID" == shaman ]]; then
+            node dev/refresh.ts upstream ./measure "$REVISION" --role-final "$ROLE"
+          else
+            python3 dev/planner_data.py upstream/assets/database/db.json ./measure followup "$ROLE" "$PART"
+          fi
+      - name: 측정 건수 기록
+        run: bash dev/cache_summary.sh
+      - name: 후속 측정 결과 저장
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.RESULT }}
+          path: ${{ env.RESULT }}.json
+          if-no-files-found: error
+
+  hit_ranks:
+    name: >-
+      ${{ inputs.is_dps && format('적중 특성별 측정 · {0} (분할 {1}/8)',
+          inputs.class_id == 'shaman' && '0~5점' || '0~2점', fromJSON('[1,2,3,4,5,6,7,8]')[matrix.part]) ||
+          '적중 특성별 측정 · 고정 빌드' }}
+    needs: followup
+    if: inputs.is_dps
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      PART: ${{ matrix.part }}
+      RESULT: ${{ inputs.class_id == 'shaman' && format('rank-{0}-{1}', inputs.role, matrix.part) || format('final-{0}-{1}', inputs.role, matrix.part) }}
+    steps:
+      - name: 애드온 소스 받기
+        uses: actions/checkout@v4
+      - name: 측정 엔진과 캐시 준비
+        uses: ./.github/actions/prepare-worker
+        with:
+          class_id: ${{ inputs.class_id }}
+          role: ${{ inputs.role }}
+          stage: ranks
+          part: ${{ matrix.part }}
+          snapshot: ${{ inputs.snapshot }}
+      - name: 드루이드 기본 결과 받기
+        if: inputs.class_id == 'druid'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: baseline-${{ inputs.role }}-*
+          merge-multiple: true
+      - name: 이 전문화의 후속 결과 받기
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.class_id == 'shaman' && format('shaman-role-{0}', inputs.role) || format('followup-{0}-{1}', inputs.role, matrix.part) }}
+      - name: 적중 특성별 측정
+        run: |
+          if [[ "$CLASS_ID" == shaman ]]; then
+            python3 dev/rank_shards.py role "$ROLE" "$PART" upstream ./measure
+          else
+            python3 dev/planner_data.py upstream/assets/database/db.json ./measure ranks "$ROLE" "$PART"
+          fi
+      - name: 측정 건수 기록
+        run: bash dev/cache_summary.sh
+      - name: 적중 특성별 결과 저장
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.RESULT }}
+          path: ${{ env.RESULT }}.json
+          if-no-files-found: error

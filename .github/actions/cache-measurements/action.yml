@@ -1,46 +1,72 @@
-name: Cache simulation requests
-description: Retain previous requests for this simulator and group of gear sets.
+name: 시뮬레이션 요청 캐시
+description: 같은 엔진으로 측정한 장비 조합의 결과를 작업별로 재사용합니다.
 inputs:
   bucket:
-    description: Stable job and shard identifier
+    description: 작업과 분할 번호를 구분하는 키
     required: true
   role:
-    description: Set to shaman for both DPS roles, or an individual druid role
+    description: 전문화 식별자. 기존 주술사 통합 작업에는 shaman을 사용합니다.
     required: false
     default: none
   snapshot:
-    description: Version of the inputs to this refresh
+    description: 전체 갱신에 사용한 입력 버전
     required: true
+  previous_bucket:
+    description: 전문화 분리 전 같은 장비를 담당한 작업의 키
+    required: false
+    default: ''
+  second_previous_bucket:
+    description: 이전 적중 작업이 16분할이었던 경우의 두 번째 키
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
     - id: worker
+      name: 작업 캐시 복원 및 저장
       uses: actions/cache@v4
       with:
         path: .sim-cache
         key: sim-v3-${{ hashFiles('measure') }}-${{ inputs.bucket }}-${{ inputs.snapshot }}
         restore-keys: sim-v3-${{ hashFiles('measure') }}-${{ inputs.bucket }}-
 
-    # Overlay small selected-run snapshots when this full worker is not up-to-date.
-    # The simulator indexes each file by its binary and complete request.
-    - name: Import selected enhancement runs
+    # A worker with no earlier snapshot can import its predecessor's requests.
+    # Requests are indexed by the exact simulator binary and request contents.
+    - name: 이전 작업에서 측정한 요청 복원
+      if: steps.worker.outputs.cache-hit == '' && inputs.previous_bucket != ''
+      uses: actions/cache/restore@v4
+      with:
+        path: .sim-cache
+        key: sim-v3-${{ hashFiles('measure') }}-${{ inputs.previous_bucket }}-${{ inputs.snapshot }}
+        restore-keys: sim-v3-${{ hashFiles('measure') }}-${{ inputs.previous_bucket }}-
+    - name: 이전 적중 작업의 나머지 요청 복원
+      if: steps.worker.outputs.cache-hit == '' && inputs.second_previous_bucket != ''
+      uses: actions/cache/restore@v4
+      with:
+        path: .sim-cache
+        key: sim-v3-${{ hashFiles('measure') }}-${{ inputs.second_previous_bucket }}-${{ inputs.snapshot }}
+        restore-keys: sim-v3-${{ hashFiles('measure') }}-${{ inputs.second_previous_bucket }}-
+
+    - name: 선택 측정 결과 복원
+      if: >-
+        steps.worker.outputs.cache-hit != 'true' &&
+        contains(fromJSON('["enhancement","elemental","balance","cat"]'), inputs.role)
+      uses: actions/cache/restore@v4
+      with:
+        path: .sim-cache
+        key: sim-v3-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-
+        restore-keys: sim-v3-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-
+    - name: 주술사 통합 작업용 고양 선택 측정 복원
       if: steps.worker.outputs.cache-hit != 'true' && inputs.role == 'shaman'
       uses: actions/cache/restore@v4
       with:
         path: .sim-cache
         key: sim-v3-${{ hashFiles('measure') }}-selected-enhancement-
         restore-keys: sim-v3-${{ hashFiles('measure') }}-selected-enhancement-
-    - name: Import selected elemental runs
+    - name: 주술사 통합 작업용 정기 선택 측정 복원
       if: steps.worker.outputs.cache-hit != 'true' && inputs.role == 'shaman'
       uses: actions/cache/restore@v4
       with:
         path: .sim-cache
         key: sim-v3-${{ hashFiles('measure') }}-selected-elemental-
         restore-keys: sim-v3-${{ hashFiles('measure') }}-selected-elemental-
-    - name: Import selected druid runs
-      if: steps.worker.outputs.cache-hit != 'true' && (inputs.role == 'balance' || inputs.role == 'cat')
-      uses: actions/cache/restore@v4
-      with:
-        path: .sim-cache
-        key: sim-v3-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-
-        restore-keys: sim-v3-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-

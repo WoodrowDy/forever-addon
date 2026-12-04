@@ -1,11 +1,11 @@
-name: Refresh BiSFit gear and measurements
+name: 장비 측정 전체 갱신
 on:
   schedule:
     - cron: "17 21 * * 0"
   workflow_dispatch:
     inputs:
       upstream_ref:
-        description: 'WoWSims ref (leave empty to use the verified version)'
+        description: 'WoWSims 버전 (비워 두면 검증된 버전 사용)'
         required: false
 permissions:
   contents: read
@@ -39,18 +39,18 @@ jobs:
           path: verified-data
           key: ${{ steps.input.outputs.key }}
           lookup-only: true
-      - name: Report verified data lookup
+      - name: 기존 측정 데이터 확인
         env:
           CACHE_HIT: ${{ steps.probe.outputs.cache-hit }}
         run: |
           if [[ "$CACHE_HIT" == "true" ]]; then
-            echo 'Verified data found. All simulation jobs will be skipped.' >> "$GITHUB_STEP_SUMMARY"
+            echo '검증된 데이터가 있어 기존 측정 결과를 사용합니다.' >> "$GITHUB_STEP_SUMMARY"
           else
-            echo 'Verified data not found. Workers will reuse matching individual requests.' >> "$GITHUB_STEP_SUMMARY"
+            echo '전체 측정을 시작합니다. 조건이 같은 개별 측정값은 재사용합니다.' >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: ./.github/actions/build-measure
         if: steps.probe.outputs.cache-hit != 'true'
-      - name: Record engine revision for class workers
+      - name: 측정 엔진 버전 기록
         if: steps.probe.outputs.cache-hit != 'true'
         env:
           REVISION: ${{ steps.engine.outputs.revision }}
@@ -64,89 +64,40 @@ jobs:
             upstream/assets/database/db.json
             upstream/BISFIT_REVISION
           if-no-files-found: error
-  shaman_base_shards:
-    name: 주술사 · 기본 측정 (${{ matrix.part }})
+  shaman:
+    name: 주술사 · 딜 적중 0~5점
     needs: prepare
     if: needs.prepare.outputs.hit != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/download-artifact@v4
-        with:
-          name: simulation-inputs
-      - run: chmod +x measure
-      - uses: ./.github/actions/cache-measurements
-        with:
-          bucket: shaman-base-${{ matrix.part }}
-          role: shaman
-          snapshot: ${{ needs.prepare.outputs.key }}
-      - name: Measure shaman baseline shard
-        env:
-          REVISION: ${{ needs.prepare.outputs.revision }}
-          PART: ${{ matrix.part }}
-        run: node dev/refresh.ts upstream ./measure "$REVISION" --base-shard "$PART"
-      - run: bash dev/cache_summary.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: shaman-baseline-${{ matrix.part }}
-          path: shaman-base-*.json
-          if-no-files-found: error
-  shaman_baseline:
-    name: 주술사 · 기본 결과 취합과 후속 측정
-    needs: [prepare, shaman_base_shards]
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/download-artifact@v4
-        with:
-          name: simulation-inputs
-      - run: chmod +x measure
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: shaman-baseline-*
-          merge-multiple: true
-      - uses: ./.github/actions/cache-measurements
-        with:
-          bucket: shaman-followups
-          role: shaman
-          snapshot: ${{ needs.prepare.outputs.key }}
-      - name: Assemble baseline shards and measure shaman finalists
-        env:
-          REVISION: ${{ needs.prepare.outputs.revision }}
-        run: node dev/refresh.ts upstream ./measure "$REVISION" --assemble-base
-      - run: bash dev/cache_summary.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: shaman-base
-          path: Data.lua
-          if-no-files-found: error
-  druid_roles:
-    name: 드루이드 · ${{ matrix.role }}
-    needs: prepare
-    if: needs.prepare.outputs.hit != 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        role: [balance, cat, bear, druidHeal]
-    uses: ./.github/workflows/druid-measure.yml
+    uses: ./.github/workflows/measure-class.yml
     with:
-      role: ${{ matrix.role }}
+      class_id: shaman
+      specializations: >-
+        {"include":[
+          {"role":"enhancement","label":"고양 · 딜 (적중 0~5점)","is_dps":true},
+          {"role":"elemental","label":"정기 · 딜 (적중 0~5점)","is_dps":true},
+          {"role":"restoration","label":"복원 · 치유 (고정 빌드)","is_dps":false}
+        ]}
+      revision: ${{ needs.prepare.outputs.revision }}
       snapshot: ${{ needs.prepare.outputs.key }}
-  assemble_and_confirm:
-    name: 드루이드 결과 취합 · 두 직업 DPS 재검증
-    needs: [prepare, shaman_baseline, druid_roles]
+  druid:
+    name: 드루이드 · 딜 적중 0~2점
+    needs: prepare
+    if: needs.prepare.outputs.hit != 'true'
+    uses: ./.github/workflows/measure-class.yml
+    with:
+      class_id: druid
+      specializations: >-
+        {"include":[
+          {"role":"balance","label":"조화 · 딜 (적중 0~2점)","is_dps":true},
+          {"role":"cat","label":"야성 표범 · 딜 (적중 0~2점)","is_dps":true},
+          {"role":"bear","label":"야성 곰 · 방어 (적중 2점 고정)","is_dps":false},
+          {"role":"druidHeal","label":"회복 · 치유 (고정 빌드)","is_dps":false}
+        ]}
+      revision: ${{ needs.prepare.outputs.revision }}
+      snapshot: ${{ needs.prepare.outputs.key }}
+  verify:
+    name: 공통 · 결과 취합과 DPS 재검증
+    needs: [prepare, shaman, druid]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -158,90 +109,67 @@ jobs:
         with:
           name: simulation-inputs
       - run: chmod +x measure
-      - uses: actions/download-artifact@v4
+      - name: 주술사 전문화별 결과 받기
+        uses: actions/download-artifact@v4
         with:
-          name: shaman-base
-      - uses: actions/download-artifact@v4
+          pattern: shaman-role-*
+          merge-multiple: true
+      - name: 주술사 적중 특성별 결과 받기
+        uses: actions/download-artifact@v4
+        with:
+          pattern: rank-*
+          merge-multiple: true
+      - name: 드루이드 기본 측정 결과 받기
+        uses: actions/download-artifact@v4
         with:
           pattern: baseline-*
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - name: 드루이드 딜 전문화 적중 특성별 결과 받기
+        uses: actions/download-artifact@v4
         with:
           pattern: final-*
           merge-multiple: true
-      - run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure assemble
-      - name: Calculate hit caps
-        run: node dev/hit_caps.ts upstream/assets/database/db.json
+      - name: 두 직업의 장비 목록과 기본 측정값 취합
+        env:
+          REVISION: ${{ needs.prepare.outputs.revision }}
+        run: |
+          node dev/refresh.ts upstream ./measure "$REVISION" --merge-roles
+          python3 dev/planner_data.py upstream/assets/database/db.json ./measure assemble
+          node dev/hit_caps.ts upstream/assets/database/db.json
       - uses: ./.github/actions/cache-measurements
         with:
           bucket: confirm
           snapshot: ${{ needs.prepare.outputs.key }}
-      - name: Confirm close finalists
+      - name: 근소한 DPS 차이 재검증
         run: |
+          sudo apt-get update -qq
           sudo apt-get install -y lua5.1
           python3 dev/confirm_dps.py upstream ./measure
       - run: bash dev/cache_summary.sh
+      - name: 검증된 적중 특성별 결과 반영
+        run: python3 dev/rank_shards.py merge-roles
       - uses: actions/upload-artifact@v4
         with:
-          name: druid-results
+          name: measured-data
           path: |
+            Data.lua
             PlannerData.lua
             HitCaps.lua
             ConfirmedDPS.lua
-  shaman_hit_ranks:
-    name: 주술사 · 적중 특성별 측정 (${{ matrix.shard }})
-    needs: [prepare, shaman_baseline]
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    strategy:
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/download-artifact@v4
-        with:
-          name: simulation-inputs
-      - run: chmod +x measure
-      - uses: actions/download-artifact@v4
-        with:
-          name: shaman-base
-      - uses: ./.github/actions/cache-measurements
-        with:
-          bucket: rank-${{ matrix.shard }}
-          role: shaman
-          snapshot: ${{ needs.prepare.outputs.key }}
-      - run: python3 dev/rank_shards.py ${{ matrix.shard }} upstream ./measure
-      - run: bash dev/cache_summary.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ranks-${{ matrix.shard }}
-          path: rank-*.json
+          if-no-files-found: error
   package:
     name: 공통 · 설치 ZIP 생성
-    needs: [prepare, shaman_hit_ranks, assemble_and_confirm]
+    needs: [prepare, verify]
     if: >-
       always() && !cancelled() && needs.prepare.result == 'success' &&
-      (needs.prepare.outputs.hit == 'true' ||
-      (needs.shaman_hit_ranks.result == 'success' && needs.assemble_and_confirm.result == 'success'))
+      (needs.prepare.outputs.hit == 'true' || needs.verify.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         if: needs.prepare.outputs.hit != 'true'
         with:
-          name: shaman-base
-      - uses: actions/download-artifact@v4
-        if: needs.prepare.outputs.hit != 'true'
-        with:
-          name: druid-results
-      - uses: actions/download-artifact@v4
-        if: needs.prepare.outputs.hit != 'true'
-        with:
-          pattern: ranks-*
-          merge-multiple: true
+          name: measured-data
       - uses: actions/cache/restore@v4
         if: needs.prepare.outputs.hit == 'true'
         with:
@@ -250,9 +178,7 @@ jobs:
           key: ${{ needs.prepare.outputs.key }}
       - if: needs.prepare.outputs.hit == 'true'
         run: cp verified-data/*.lua .
-      - if: needs.prepare.outputs.hit != 'true'
-        run: python3 dev/rank_shards.py merge
-      - name: Test and package current addon
+      - name: 애드온 테스트 및 설치 ZIP 생성
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y lua5.1

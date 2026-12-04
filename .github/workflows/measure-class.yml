@@ -1,0 +1,32 @@
+name: 직업별 장비 측정
+on:
+  workflow_call:
+    inputs:
+      class_id:
+        required: true
+        type: string
+      specializations:
+        description: 전문화 식별자, 표시 이름, 딜 측정 여부를 담은 작업 목록
+        required: true
+        type: string
+      revision:
+        required: true
+        type: string
+      snapshot:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  specialization:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.specializations) }}
+    uses: ./.github/workflows/measure-specialization.yml
+    with:
+      class_id: ${{ inputs.class_id }}
+      role: ${{ matrix.role }}
+      is_dps: ${{ matrix.is_dps }}
+      revision: ${{ inputs.revision }}
+      snapshot: ${{ inputs.snapshot }}

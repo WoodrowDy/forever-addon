@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BASE_PARTS, basePlan, readBaseParts, writeBasePart, type MeasuredRow } from "./base_shards.ts";
+import { BASE_PARTS, basePlan, readBaseParts, writeBasePart, readRoleResults, writeRoleResults, type MeasuredRow } from "./base_shards.ts";
 import type { Spec } from "./search.ts";
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "bisfit-base-check-"));
@@ -41,7 +41,29 @@ try {
   corrupt(artifact => { artifact.rows[0].entry.perf = null; });
   fs.rmSync(target);
   assert.throws(collect, /ENOENT/);
-  console.log("OK: eight baseline shards, stable order, missing/duplicate rows and revision mismatch checks");
+  const role = "enhancement";
+  const roleFile = path.join(directory, "shaman-role-enhancement.json");
+  const roleCandidates = candidates.filter(row => row.spec === role);
+  const rolePlan = basePlan(roleCandidates, "same binary / profiles / revision");
+  const sets = single.filter(row => row.spec === role).map(row => row.entry);
+  const readRole = () => readRoleResults(roleFile, role, "revision", rolePlan, roleCandidates);
+  writeRoleResults(roleFile, role, "revision", rolePlan, sets);
+  assert.deepEqual(readRole(), sets);
+  assert.throws(() => readRoleResults(roleFile, "elemental", "revision", rolePlan, roleCandidates), /Incompatible/);
+  assert.throws(() => readRoleResults(roleFile, role, "other revision", rolePlan, roleCandidates), /Incompatible/);
+  assert.throws(() => readRoleResults(roleFile, role, "revision", differentBuild, roleCandidates), /Incompatible/);
+  const corruptRole = JSON.parse(fs.readFileSync(roleFile, "utf8"));
+  corruptRole.sets[0].perf++;
+  fs.writeFileSync(roleFile, JSON.stringify(corruptRole));
+  assert.throws(readRole, /Incompatible/);
+  writeRoleResults(roleFile, role, "revision", rolePlan, sets.slice(1));
+  assert.throws(readRole, /Incompatible/);
+  writeRoleResults(roleFile, role, "revision", rolePlan, [sets[1], ...sets.slice(1)]);
+  assert.throws(readRole, /Invalid/);
+  const missing = {...sets[0], gear: sets[0].gear.map(id => id + 10000)};
+  writeRoleResults(roleFile, role, "revision", rolePlan, [missing, ...sets.slice(1)]);
+  assert.throws(readRole, /Missing baseline/);
+  console.log("OK: stable baseline and per-specialization results, missing/duplicate rows and provenance checks");
 } finally {
   fs.rmSync(directory, {recursive: true, force: true});
 }

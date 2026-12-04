@@ -1,0 +1,68 @@
+name: 측정 작업 준비
+description: 전문화별 작업에서 공통 엔진과 이전 측정 결과를 준비합니다.
+inputs:
+  class_id:
+    description: 직업 식별자
+    required: true
+  role:
+    description: 전문화 식별자
+    required: true
+  stage:
+    description: baseline, followup 또는 ranks
+    required: true
+  part:
+    description: 0부터 시작하는 분할 번호
+    required: true
+  snapshot:
+    description: 전체 갱신에 사용한 입력 버전
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Node.js 24 설정
+      uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+    - name: 공통 엔진과 장비 DB 받기
+      uses: actions/download-artifact@v4
+      with:
+        name: simulation-inputs
+    - name: 측정 캐시 선택
+      id: cache
+      shell: bash
+      env:
+        CLASS_ID: ${{ inputs.class_id }}
+        ROLE: ${{ inputs.role }}
+        STAGE: ${{ inputs.stage }}
+        PART: ${{ inputs.part }}
+      run: |
+        chmod +x measure
+        bucket="role-$ROLE-$STAGE-$PART"
+        previous=''
+        previous_other=''
+        case "$CLASS_ID/$STAGE" in
+          druid/baseline)   bucket="druid-baseline-$ROLE-$PART" ;;
+          druid/followup)   previous="druid-final-$ROLE-$PART" ;;
+          druid/ranks)      bucket="druid-final-$ROLE-$PART" ;;
+          shaman/baseline)  previous="shaman-base-$PART" ;;
+          shaman/followup)  previous="shaman-followups" ;;
+          shaman/ranks)
+            # The former 16-way hash placed these gear sets on two workers.
+            previous="rank-$PART"
+            previous_other="rank-$((PART + 8))"
+            ;;
+          *) exit 1 ;;
+        esac
+        {
+          echo "bucket=$bucket"
+          echo "previous=$previous"
+          echo "previous_other=$previous_other"
+        } >> "$GITHUB_OUTPUT"
+    - name: 측정 캐시 복원
+      uses: ./.github/actions/cache-measurements
+      with:
+        bucket: ${{ steps.cache.outputs.bucket }}
+        role: ${{ inputs.role }}
+        snapshot: ${{ inputs.snapshot }}
+        previous_bucket: ${{ steps.cache.outputs.previous }}
+        second_previous_bucket: ${{ steps.cache.outputs.previous_other }}

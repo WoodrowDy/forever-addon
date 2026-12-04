@@ -1,6 +1,7 @@
 """Build item EP and a bounded druid set catalog from the same upstream DB as Data.lua."""
 import itertools
 import hashlib
+import math
 from functools import lru_cache
 import subprocess
 import json
@@ -32,15 +33,23 @@ else:
     validate_profiles()
 db = {i['id']: i for i in json.loads(db_bytes)['items']}
 stage = sys.argv[3] if len(sys.argv)>3 else "local"
-if stage not in ("baseline", "final", "assemble", "local"):
+workers = ("baseline", "followup", "ranks", "final")
+roles = ('balance', 'cat', 'bear', 'druidHeal')
+dps_roles = ('balance', 'cat')
+if stage not in (*workers, "assemble", "local"):
     raise ValueError(f"Unknown druid measurement stage: {stage}")
 parts = 8
-part = int(sys.argv[5]) if stage in ("baseline", "final") else None
-if part is not None and not 0 <= part < parts:
-    raise ValueError("Invalid druid shard")
+part = None
+if stage in workers:
+    if len(sys.argv) != 6 or sys.argv[4] not in roles:
+        raise ValueError(f"{stage} requires a druid role and shard number")
+    if stage in ("followup", "ranks") and sys.argv[4] not in dps_roles:
+        raise ValueError(f"{sys.argv[4]} uses a fixed build")
+    part = int(sys.argv[5])
+    if not 0 <= part < parts:
+        raise ValueError("Invalid druid shard")
 
 dps_iterations = DPS_ITERATIONS
-roles = ['balance', 'cat', 'bear', 'druidHeal']
 templates = (root/'Classes/Druid.lua').read_text().split('ns.druidItemIDs = {')[1].split('\n}')[0]
 bases = [list(map(int, row.split(','))) for row in re.findall(r'\{([\d, ]+)\}', templates)]
 armor = {0, 2, 4, 5, 6, 7, 8, 9}
@@ -116,15 +125,32 @@ def pairs(group):
     return [(i,) for i in by_type[group]]
 
 # Each worker uses the same sorted candidates. Only the measurement calls are partitioned.
+def index_shard(role, n, rows):
+    records = {}
+    for gear, metric in rows:
+        key = tuple(gear)
+        if gear_shard(role, gear, parts) != n:
+            raise ValueError("wrong gear shard")
+        if key in records:
+            raise ValueError("duplicate gear in shard results")
+        if role in dps_roles and not (math.isfinite(metric['dps']) and metric['dps'] > 0
+                                      and math.isfinite(metric['se']) and metric['se'] >= 0):
+            raise ValueError("invalid DPS measurement")
+        records[key] = metric
+    return records
+
 def read_parts(prefix, role):
     records = {}
     for n in range(parts):
-        for gear, metric in json.loads(Path(f"{prefix}-{role}-{n}.json").read_text()):
-            key=tuple(gear)
-            if gear_shard(role, gear, parts) != n: raise ValueError("wrong gear shard")
-            if key in records: raise ValueError("duplicate gear in shard results")
-            records[key]=metric
+        rows = json.loads(Path(f"{prefix}-{role}-{n}.json").read_text())
+        records.update(index_shard(role, n, rows))
     return records
+
+def followup_origin(role, part, baseline):
+    # Ranks can only consume reference measurements from the same engine and baseline.
+    digest = hashlib.sha256(helper.read_bytes())
+    digest.update(json.dumps(sorted(baseline.items()), sort_keys=True).encode())
+    return {'role': role, 'part': part, 'revision': UPSTREAM_REVISION, 'digest': digest.hexdigest()}
 
 for role,base in zip(roles,bases):
     if part is not None and role != sys.argv[4]: continue
@@ -150,7 +176,7 @@ for role,base in zip(roles,bases):
                     next_states[key]=(score+points,gear+group_ids)
         states=next_states
     candidates=shortlist(states)
-    if role in ("balance", "cat"):
+    if role in dps_roles:
         pinned_sets = set(candidates)
         targets = range(130, 171, 20) if role == "balance" else range(40, 81, 20)
         for strict in (False, True):
@@ -187,27 +213,42 @@ for role,base in zip(roles,bases):
     metrics=(measure(checkout,helper,role,candidates,dps_iterations) if stage=="local"
              else read_parts("baseline",role))
     if set(metrics)!=set(candidates): raise ValueError("incomplete baseline candidates")
-    if role in ("balance", "cat"):
+    if role in dps_roles:
         items = {i: {**item, 'ep': ep(role,i), 'hit': hit(i)} for i,item in catalog.items()}
         measured_dps = {gear: result['dps'] for gear,result in metrics.items()}
         candidates = sorted([*candidates, *expand(role, measured_dps, items)])
     if stage=="assemble":
-        if role in ("balance","cat"):
+        if role in dps_roles:
             metrics=read_parts("final",role)
         if set(metrics)!=set(candidates): raise ValueError("incomplete final candidates")
     else:
-        if stage=="final":
+        if part is not None:
             candidates = [gear for gear in candidates if gear_shard(role, gear, parts) == part]
-        missing=[gear for gear in candidates if gear not in metrics]
-        if missing: metrics.update(measure(checkout,helper,role,missing,dps_iterations))
-        metrics={gear:metrics[gear] for gear in candidates}
-        if role in ("balance","cat"):
+        missing = [gear for gear in candidates if gear not in metrics]
+        if stage in ("followup", "ranks"):
+            followup_path = Path(f"followup-{role}-{part}.json")
+            origin = followup_origin(role, part, metrics)
+        if stage == "ranks":
+            artifact = json.loads(followup_path.read_text())
+            if artifact.get('origin') != origin:
+                raise ValueError("incompatible druid followup artifact")
+            additions = index_shard(role, part, artifact['rows'])
+            if set(additions) != set(missing):
+                raise ValueError("incomplete druid followup candidates")
+        else:
+            additions = measure(checkout,helper,role,missing,dps_iterations) if missing else {}
+        if stage == "followup":
+            followup_path.write_text(json.dumps({'origin': origin, 'rows': list(additions.items())}))
+            continue
+        metrics.update(additions)
+        metrics = {gear: metrics[gear] for gear in candidates}
+        if role in dps_roles:
             baseline_rank=reference_rank(role)
             by_rank=[metrics if rank==baseline_rank else measure(checkout,helper,role,candidates,
                      dps_iterations,rank=rank) for rank in range(3)]
             for gear,result in metrics.items():
                 result['ranks']=[[m[gear]['dps'],m[gear]['se']] for m in by_rank]
-        if stage=="final":
+        if stage in ("final", "ranks"):
             Path(f"final-{role}-{part}.json").write_text(json.dumps(list(metrics.items())))
             continue
     print(role,len(metrics),flush=True)

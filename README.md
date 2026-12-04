@@ -4,7 +4,7 @@ WoW 포에버 주술사와 드루이드의 프리레이드 장비를 비교하�
 
 ## 설치
 
-1. GitHub Actions에서 성공한 `Refresh BiSFit gear and measurements` 실행을 열고, **Artifacts**에서 `BiSFit-tested-build`를 받습니다.
+1. GitHub Actions에서 성공한 `장비 측정 전체 갱신` 실행을 열고, **Artifacts**에서 `BiSFit-tested-build`를 받습니다.
 2. 내려받은 압축 파일 안의 `BiSFit-<버전>.zip`을 풉니다. 설치 경로는 `World of Warcraft/_forever_/Interface/AddOns/BiSFit/BiSFit.toc`입니다.
 3. 게임을 실행하고 채팅창에 `/bis`를 입력합니다.
 
@@ -84,13 +84,22 @@ WoW 포에버 주술사와 드루이드의 프리레이드 장비를 비교하�
 
 ## 데이터 갱신과 배포
 
-전체 갱신은 매주 월요일 06:17(한국 시간)에 예약되어 있습니다. 수동 실행은 GitHub Actions에서 `Refresh BiSFit gear and measurements`를 선택합니다. 브랜치는 `main`, `WoWSims ref`는 빈칸으로 두면 저장소에서 검증한 버전을 사용합니다.
+전체 갱신은 매주 월요일 06:17(한국 시간)에 예약되어 있습니다. 수동 실행은 GitHub Actions에서 `장비 측정 전체 갱신`을 선택합니다. 브랜치는 `main`, `WoWSims 버전`은 빈칸으로 두면 저장소에서 검증한 버전을 사용합니다.
 
 | 작업 | 결과 |
 | --- | --- |
 | 전체 갱신 | 주술사와 드루이드를 모두 측정하고 테스트를 거쳐 설치 ZIP 생성. 입력이 같으면 캐시 재사용 |
-| `Measure selected BiSFit gear sets` | 딜 전문화 한 개의 연속된 1~32개 세트를 측정하고 결과를 JSON으로 저장. `enhancement / 5 / 1 / 2`는 고술 적중 5점, 첫 행부터 두 세트. 실행 요약에 재사용 건수와 신규 측정 건수 표시 |
+| `선택 장비 측정` | 딜 전문화 한 개의 연속된 1~32개 세트를 측정하고 결과를 JSON으로 저장. `enhancement / 5 / 1 / 2`는 고술 적중 5점, 첫 행부터 두 세트. 실행 요약에 재사용 건수와 신규 측정 건수 표시 |
 | PR 또는 `main` 푸시 | 저장소에 커밋된 측정 데이터로 테스트하고 설치 ZIP 생성 |
+
+전체 갱신의 작업 목록은 **직업 → 전문화 → 측정 단계** 순서입니다. 두 직업은 같은 엔진과 DB를 사용합니다. 딜 전문화는 기본 장비와 후속 장비를 기준 특성으로 먼저 측정하고, **적중 특성별 측정**에서 나머지 점수를 계산합니다.
+
+| 직업 | 딜 전문화와 적중 특성 | 고정 빌드 |
+| --- | --- | --- |
+| 주술사 | 고양·정기 각각 0~5점 | 복원은 치유 장비만 비교 |
+| 드루이드 | 조화·표범 각각 0~2점 | 곰은 적중 2점 고정, 회복은 치유 장비만 비교 |
+
+작업 이름의 `분할` 번호는 장비 목록을 나눈 작업 번호입니다. 딜 전문화는 기준 점수의 측정값을 재사용하고 해당 분할에서 나머지 점수를 계산합니다. 양쪽 직업이 끝나면 결과를 합치고, DPS가 근소한 세트를 다시 측정한 뒤 설치 ZIP을 만듭니다.
 
 전체 갱신 결과는 실행 기록의 `BiSFit-tested-build`에 보관됩니다. 이후 일반 빌드에도 같은 값을 넣으려면 설치 ZIP에서 `Data.lua`, `PlannerData.lua`, `HitCaps.lua`, `ConfirmedDPS.lua` 네 파일을 함께 꺼내 저장소 루트에 커밋합니다. CurseForge에 배포할 파일은 `BiSFit-<버전>.zip`입니다. [CurseForge 제출 안내](https://support.curseforge.com/support/solutions/articles/9000197241-creating-and-submitting-a-project)
 
@@ -98,8 +107,6 @@ WoW 포에버 주술사와 드루이드의 프리레이드 장비를 비교하�
 <summary>개발 환경에서 전체 데이터 재계산</summary>
 
 엔진, 장비 DB, 특성 트리와 행동 순서는 같은 WoWSims 커밋(`933a712647a31ac12184a430ad664a904ec385f6`)을 사용합니다. 리비전을 올릴 때는 참조 프로필과 특성 검증도 함께 갱신합니다. 새 획득처는 제작 재료와 드롭 위치를 확인한 후 `dev/catalog.ts`에 추가합니다. [WoWSims Forever](https://github.com/wowsims/forever)
-
-Actions에서는 공통 엔진과 DB를 준비한 후 두 직업의 측정을 병렬로 시작합니다. 주술사 기본 후보는 8개 작업에 나눕니다. 결과를 합치고 후속 후보를 측정한 뒤 나머지 적중 등급을 16개 작업으로 계산합니다. 드루이드 기본 후보는 역할마다 8개 작업에 나누며, 조화와 표범은 후속 후보와 나머지 적중 등급도 측정합니다.
 
 로컬 실행에는 Node 24, Python 3, Lua 5.1, protoc, protoc-gen-go와 WoWSims의 `go.mod`에 지정된 Go 버전이 필요합니다. BiSFit 저장소 루트에서 다음 명령을 실행하면 네 측정 파일과 설치 ZIP을 생성합니다.
 

@@ -23,14 +23,29 @@ export function basePlan(candidates: Candidate[], inputs: string) {
 }
 
 type Plan = ReturnType<typeof basePlan>;
-export function writeBasePart(filename: string, plan: Plan, part: number, rows: MeasuredRow[]) {
+function writeArtifact(filename: string, value: unknown) {
   const pending = filename + "." + process.pid + ".tmp";
   try {
-    fs.writeFileSync(pending, JSON.stringify({fingerprint: plan.fingerprint, part, rows}));
+    fs.writeFileSync(pending, JSON.stringify(value));
     fs.renameSync(pending, filename);
   } finally {
     fs.rmSync(pending, {force: true});
   }
+}
+
+export function writeBasePart(filename: string, plan: Plan, part: number, rows: MeasuredRow[]) {
+  writeArtifact(filename, {fingerprint: plan.fingerprint, part, rows});
+}
+
+type Entry = MeasuredRow["entry"];
+
+function validEntry(spec: Spec, row: Entry) {
+  return row && Number.isFinite(row.perf) && row.perf > 0 && Number.isFinite(row.se) && row.se >= 0 &&
+    Number.isFinite(row.heal) &&
+    (spec === "restoration" ? Number.isFinite(row.cast) && row.cast! > 0 && row.heal > 0 : row.dps === row.perf) &&
+    Array.isArray(row.stats) && row.stats.length === 19 && row.stats.every(Number.isFinite) &&
+    Array.isArray(row.bonuses) && row.bonuses.every(v => typeof v === "string") &&
+    [row.mail, row.rep, row.tier].every(v => typeof v === "boolean");
 }
 
 export function readBaseParts(plan: Plan, candidates: Candidate[], filename: (part: number) => string) {
@@ -45,19 +60,40 @@ export function readBaseParts(plan: Plan, candidates: Candidate[], filename: (pa
     indexes.forEach((index, offset) => {
       const expected = candidates[index], measured = artifact.rows[offset];
       const row = measured?.entry;
-      if (!row || measured.spec !== expected.spec ||
+      if (!validEntry(expected.spec, row) || measured.spec !== expected.spec ||
           !Array.isArray(row.gear) || row.gear.length !== expected.gear.length ||
-          !row.gear.every((id: number, slot: number) => id === expected.gear[slot]) ||
-          !Number.isFinite(row.perf) || row.perf <= 0 || !Number.isFinite(row.se) || row.se < 0 ||
-          !Number.isFinite(row.heal) ||
-          (expected.spec === "restoration" ? !Number.isFinite(row.cast) || row.cast <= 0 || row.heal <= 0 : row.dps !== row.perf) ||
-          !Array.isArray(row.stats) || row.stats.length !== 19 || !row.stats.every(Number.isFinite) ||
-          !Array.isArray(row.bonuses) || !row.bonuses.every((v: unknown) => typeof v === "string") ||
-          [row.mail, row.rep, row.tier].some(value => typeof value !== "boolean")) {
+          !row.gear.every((id: number, slot: number) => id === expected.gear[slot])) {
         throw Error(`Invalid shaman baseline row ${offset + 1} in ${file}`);
       }
       ordered[index] = measured;
     });
   });
   return ordered;
+}
+
+
+function roleDigest(sets: Entry[]) {
+  return createHash("sha256").update(JSON.stringify(sets)).digest("hex");
+}
+
+export function writeRoleResults(filename: string, role: Spec, revision: string, plan: Plan, sets: Entry[]) {
+  writeArtifact(filename, {role, revision, fingerprint: plan.fingerprint, digest: roleDigest(sets), sets});
+}
+
+export function readRoleResults(filename: string, role: Spec, revision: string, plan: Plan, baseline: Candidate[]): Entry[] {
+  const data = JSON.parse(fs.readFileSync(filename, "utf8"));
+  if (data.role !== role || data.revision !== revision || data.fingerprint !== plan.fingerprint ||
+      !Array.isArray(data.sets) || data.sets.length < baseline.length || data.digest !== roleDigest(data.sets)) {
+    throw Error("Incompatible shaman specialization results: " + filename);
+  }
+  const seen = new Set<string>();
+  for (const row of data.sets) {
+    if (!validEntry(role, row) || !Array.isArray(row.gear) || row.gear.length !== 17 ||
+        !row.gear.every((id: number) => Number.isSafeInteger(id) && id >= 0) || seen.has(row.gear.join())) {
+      throw Error("Invalid shaman specialization row: " + filename);
+    }
+    seen.add(row.gear.join());
+  }
+  if (!baseline.every(({gear}) => seen.has(gear.join()))) throw Error("Missing baseline gear in " + filename);
+  return data.sets;
 }

@@ -1,29 +1,29 @@
-name: Measure selected BiSFit gear sets
+name: 선택 장비 측정
 on:
   workflow_dispatch:
     inputs:
       role:
-        description: DPS specialization
+        description: 딜 전문화
         required: true
         type: choice
         options: [enhancement, elemental, balance, cat]
       rank:
-        description: 'Hit talent points (shaman 0–5, druid 0–2)'
+        description: '적중 특성 점수 (주술사 0~5, 드루이드 0~2)'
         type: string
         required: true
         default: '0'
       start:
-        description: First row in the bundled specialization dataset (starts at 1)
+        description: 수록 장비 세트의 시작 행 (1부터)
         type: string
         required: true
         default: '1'
       count:
-        description: Number of consecutive gear sets (1–32)
+        description: 연속해서 측정할 세트 수 (1~32)
         type: string
         required: true
         default: '2'
       upstream_ref:
-        description: WoWSims ref (leave empty to use the verified version)
+        description: WoWSims 버전 (비워 두면 검증된 버전 사용)
         type: string
         required: false
 permissions:
@@ -38,6 +38,7 @@ env:
   BISFIT_SIM_CACHE: .sim-cache
 jobs:
   measure:
+    name: 선택한 장비 세트 측정
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -52,14 +53,14 @@ jobs:
           node-version: '24'
       - uses: ./.github/actions/build-measure
       - run: sudo apt-get install -y lua5.1
-      - name: Restore measured sets for this specialization
+      - name: 기존 측정값 불러오기
         id: cache
         uses: actions/cache/restore@v4
         with:
           path: .sim-cache
           key: sim-v3-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: sim-v3-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-
-      - name: Measure selected gear
+      - name: 선택한 세트 측정 및 요약
         id: measured
         env:
           ROLE: ${{ inputs.role }}

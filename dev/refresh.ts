@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { BASE_PARTS, basePlan, readBaseParts, writeBasePart, type MeasuredRow } from "./base_shards.ts";
+import { BASE_PARTS, basePlan, readBaseParts, writeBasePart, readRoleResults, writeRoleResults, type MeasuredRow } from "./base_shards.ts";
 import { catalog, armorSlots, validateGear } from "./catalog.ts";
 import { itemEP, search, specs, type Spec } from "./search.ts";
 const [checkout, helper, suppliedRevision] = process.argv.slice(2);
@@ -54,7 +54,12 @@ if (process.argv[5] === "--rank-shard") {
   } finally { fs.rmSync(scratchDir,{recursive:true,force:true}); }
   process.exit(0);
 }
-const records: { spec: Spec; gear: number[] }[] = specs.flatMap((spec) =>
+const mode = process.argv[5];
+const roleMode = mode === "--role-base" || mode === "--role-final";
+const role = process.argv[6] as Spec;
+if (roleMode && !specs.includes(role)) throw Error("Unknown shaman specialization: " + role);
+const activeSpecs = roleMode ? [role] : specs;
+const records: { spec: Spec; gear: number[] }[] = activeSpecs.flatMap((spec) =>
   search(items, spec).map((gear) => ({ spec, gear })),
 );
 console.log(
@@ -62,7 +67,7 @@ console.log(
   items.length,
   "sets:",
   Object.fromEntries(
-    specs.map((s) => [s, records.filter((r) => r.spec === s).length]),
+    activeSpecs.map((s) => [s, records.filter((r) => r.spec === s).length]),
   ),
 );
 const bundle: any = {
@@ -201,27 +206,50 @@ async function evaluate(list: typeof records, collect = addRow) {
   }
 }
 
+function planInputs() {
+  const binary = createHash("sha256").update(fs.readFileSync(path.resolve(helper))).digest("hex");
+  return JSON.stringify({revision, measurementProfile, iterations, profiles, binary, referenceRanks, format: 1});
+}
+
 async function refresh() {
-  const mode = process.argv[5];
-  if (mode === "--base-shard" || mode === "--assemble-base") {
-    const binary = createHash("sha256").update(fs.readFileSync(path.resolve(helper))).digest("hex");
-    const plan = basePlan(records, JSON.stringify({revision, measurementProfile, iterations, profiles, binary,
-      referenceRanks, format: 1}));
-    const filename = (part: number) => `shaman-base-${part}.json`;
-    if (mode === "--base-shard") {
-      const part = Number(process.argv[6]);
+  if (mode === "--merge-roles") {
+    const inputs = planInputs();
+    for (const spec of specs) {
+      const baseline = records.filter(record => record.spec === spec);
+      const plan = basePlan(baseline, inputs);
+      bundle.sets[spec] = readRoleResults(`shaman-role-${spec}.json`, spec, revision, plan, baseline);
+    }
+    writeBundle();
+    return;
+  }
+  if (mode === undefined) {
+    await evaluate(records);
+  } else {
+    if (!roleMode && mode !== "--base-shard" && mode !== "--assemble-base") throw Error("Unknown refresh mode: " + mode);
+    const plan = basePlan(records, planInputs());
+    const prefix = roleMode ? `shaman-base-${role}` : "shaman-base";
+    const filename = (part: number) => `${prefix}-${part}.json`;
+    if (mode === "--base-shard" || mode === "--role-base") {
+      const part = Number(process.argv[roleMode ? 7 : 6]);
       if (!Number.isInteger(part) || part < 0 || part >= BASE_PARTS) throw Error("Invalid baseline shard");
       const measurements: MeasuredRow[] = [];
       await evaluate(plan.parts[part].map(index => records[index]), row => { measurements.push(row); });
       writeBasePart(filename(part), plan, part, measurements);
-      console.log(`Measured shaman baseline shard ${part + 1}/${BASE_PARTS}: ${measurements.length} sets`);
+      console.log(`Measured ${roleMode ? role : "shaman"} baseline shard ${part + 1}/${BASE_PARTS}: ${measurements.length} sets`);
       return;
     }
     for (const row of readBaseParts(plan, records, filename)) addRow(row);
-  } else {
-    if (mode !== undefined) throw Error("Unknown refresh mode: " + mode);
-    await evaluate(records);
+    if (mode === "--role-final") {
+      await measureFollowups();
+      writeRoleResults(`shaman-role-${role}.json`, role, revision, plan, bundle.sets[role]);
+      return;
+    }
   }
+  await measureFollowups();
+  writeBundle();
+}
+
+async function measureFollowups() {
   // Recombine the strongest measured complete sets, preserving legal weapon and ring pairs.
   const followups: typeof records = [];
   const blocks = Array.from({ length: 10 }, (_, i) => [i]).concat([
@@ -230,7 +258,7 @@ async function refresh() {
     [14, 15],
     [16],
   ]);
-  for (const spec of specs) {
+  for (const spec of activeSpecs) {
     const prior = bundle.sets[spec]
       .slice()
       .sort((a: any, b: any) => b.perf - a.perf);
@@ -292,7 +320,8 @@ async function refresh() {
   }
   await evaluate(references);
   records.push(...references);
-  for (const spec of ["enhancement", "elemental"] as const) {
+  for (const spec of activeSpecs) {
+    if (spec === "restoration") continue;
     const measured = bundle.sets[spec].map((row: any) => [row.gear, row.dps]);
     const pool = items.map(item => ({
       id: item.id, armor: item.armor, type: item.type, set: item.set, unique: item.unique,
@@ -306,7 +335,7 @@ async function refresh() {
     await evaluate(additions);
     records.push(...additions);
   }
-  for (const spec of specs) {
+  for (const spec of activeSpecs) {
     bundle.sets[spec].sort(
       (a: any, b: any) =>
         b.perf - a.perf ||
@@ -325,7 +354,15 @@ async function refresh() {
         )
           throw Error("Missing comparison for " + spec);
   }
-  const used = new Set<number>(records.flatMap((r) => r.gear));
+}
+
+function writeBundle() {
+  const used = new Set<number>();
+  for (const spec of specs) {
+    for (const row of bundle.sets[spec]) {
+      for (const id of row.gear) used.add(id);
+    }
+  }
   used.delete(0);
   for (const id of used) {
     const x = byId.get(id)!;

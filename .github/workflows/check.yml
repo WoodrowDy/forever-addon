@@ -1,4 +1,4 @@
-name: Test and package the addon
+name: 애드온 테스트 및 패키지
 on:
   push:
     branches: [main]
@@ -10,29 +10,32 @@ permissions:
 
 jobs:
   check:
+    name: 애드온 검사 및 설치 ZIP 생성
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Lua 5.1
+      - name: Lua 5.1 설치
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y lua5.1
-      - name: Test the bundled data and interface
+      - name: 애드온 화면과 수록 데이터 검사
         run: lua5.1 dev/test.lua
-      - name: Validate all representative talent builds
+      - name: 대표 특성 빌드 검사
         run: python3 dev/test_talent_profiles.py
-      - name: Check self-buff measurement profiles
+      - name: 자체 버프 조건 검사
         run: python3 dev/test_self_buffs.py
-      - name: Check shared candidate search
+      - name: 장비 후보 탐색 검사
         run: python3 dev/test_finalists.py
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify shaman baseline shard assembly
+      - name: 주술사 기본 측정 결과 취합 검사
         run: node dev/test_base_shards.ts
-      - name: Package the addon
+      - name: 적중 특성별 측정 결과 취합 검사
+        run: python3 dev/test_rank_shards.py
+      - name: 설치 ZIP 생성
         run: python3 dev/package.py
       - uses: actions/upload-artifact@v4
         with:
