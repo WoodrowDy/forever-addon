@@ -15,6 +15,7 @@ env:
   BISFIT_SIM_STATS: .sim-counts.tsv
 jobs:
   inputs:
+    name: 공통 · 입력과 캐시 확인
     runs-on: ubuntu-latest
     outputs:
       revision: ${{ steps.input.outputs.revision }}
@@ -57,7 +58,8 @@ jobs:
           else
             echo 'Verified data not found. Workers will reuse matching individual requests.' >> "$GITHUB_STEP_SUMMARY"
           fi
-  measure:
+  shaman_baseline:
+    name: 주술사 · 기본 측정
     needs: inputs
     if: needs.inputs.outputs.hit != 'true'
     runs-on: ubuntu-latest
@@ -92,7 +94,8 @@ jobs:
           path: rank-input/
           retention-days: 1
   druid_baseline:
-    needs: [inputs, measure]
+    name: 드루이드 · 기본 측정 (${{ matrix.role }}, ${{ matrix.part }})
+    needs: [inputs, shaman_baseline]
     strategy:
       fail-fast: false
       matrix:
@@ -122,7 +125,8 @@ jobs:
           path: baseline-*.json
           if-no-files-found: error
   druid_final:
-    needs: [inputs, measure, druid_baseline]
+    name: 드루이드 · 후속 측정 (${{ matrix.role }}, ${{ matrix.part }})
+    needs: [inputs, shaman_baseline, druid_baseline]
     strategy:
       fail-fast: false
       matrix:
@@ -156,8 +160,9 @@ jobs:
           name: final-${{ matrix.role }}-${{ matrix.part }}
           path: final-*.json
           if-no-files-found: error
-  druid:
-    needs: [inputs, measure, druid_final]
+  assemble_and_confirm:
+    name: 드루이드 결과 취합 · 두 직업 DPS 재검증
+    needs: [inputs, shaman_baseline, druid_final]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -196,8 +201,9 @@ jobs:
             PlannerData.lua
             HitCaps.lua
             ConfirmedDPS.lua
-  ranks:
-    needs: [inputs, measure]
+  shaman_hit_ranks:
+    name: 주술사 · 적중 특성별 측정 (${{ matrix.shard }})
+    needs: [inputs, shaman_baseline]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
@@ -225,11 +231,12 @@ jobs:
           path: rank-*.json
           retention-days: 1
   package:
-    needs: [inputs, measure, ranks, druid]
+    name: 공통 · 설치 ZIP 생성
+    needs: [inputs, shaman_baseline, shaman_hit_ranks, assemble_and_confirm]
     if: >-
       always() && !cancelled() && needs.inputs.result == 'success' &&
       (needs.inputs.outputs.hit == 'true' ||
-      (needs.ranks.result == 'success' && needs.druid.result == 'success'))
+      (needs.shaman_hit_ranks.result == 'success' && needs.assemble_and_confirm.result == 'success'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
