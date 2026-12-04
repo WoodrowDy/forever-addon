@@ -28,6 +28,9 @@ local function sideQuery(side)
             noRep=settings.noRep,noTier=settings.noTier,prefer=false}
 end
 local displayed={}
+local function customKey(side,p)
+    return table.concat({side,p.noRep and 1 or 0,p.noTier and 1 or 0,p.pinSlot or 0,p.pin or 0},"/")
+end
 local function openPicker(slot,side,custom)
     local options={slot=slot,side=side,ids={}}
     ns.plan(ns.classes[classIndex],role,sideQuery(side),options)
@@ -40,7 +43,7 @@ local function openPicker(slot,side,custom)
     end)
     local c=ns.classes[classIndex]
     local p=sideQuery(side)
-    local key=table.concat({side,p.noRep and 1 or 0,p.noTier and 1 or 0,p.pinSlot or 0,p.pin or 0},"/")
+    local key=customKey(side,p)
     settings.custom=settings.custom or {}
     local gear=settings.custom[key] or displayed[side]
     if custom and gear then ids=ns.customOptions(c,role,p,side==1,gear,slot) end
@@ -65,6 +68,7 @@ local function openPicker(slot,side,custom)
         picker.nextSlot=button(picker,315,390,82,"다음 부위",function() openPicker(picker.slot%17+1,picker.side,true) end)
         picker.reset=button(picker,128,390,150,"추천 세트로 초기화",function()
             settings.custom[picker.key]=nil
+            redraw()
             openPicker(picker.slot,picker.side,true)
         end)
         picker.entries={}
@@ -75,6 +79,8 @@ local function openPicker(slot,side,custom)
                     updated[picker.slot]=self.id
                     if picker.slot==15 and ns.customItems[ns.classes[classIndex].token][self.id][3]==4 then updated[16]=0 end
                     settings.custom[picker.key]=updated
+                    preview=nil
+                    redraw()
                     openPicker(picker.slot,picker.side,true)
                     return
                 end
@@ -318,6 +324,17 @@ redraw=function()
     end
     local left,unused,leftCount=ns.plan(c,role,query,nil,preview)
     local _,right,_,rightCount=ns.plan(c,role,sideQuery(2),nil,preview)
+    local function visibleSet(side,recommended)
+        local gear=settings.custom and settings.custom[customKey(side,sideQuery(side))]
+        if not gear or (preview and preview.side==side) then return recommended end
+        local score,row=ns.customScore(role,gear,activeRank)
+        local hit=0
+        for _,id in ipairs(gear) do hit=hit+(ns.itemHit[id] or 0) end
+        hit=hit/10
+        return {row=row or {gear=gear},score=score,hit=hit,other=0,
+            short=math.max(0,(query.target or 0)-hit),custom=true}
+    end
+    left,right=visibleSet(1,left),visibleSet(2,right)
     local pureMax=limit and ns.maxGearHit(role,query,true)
     local shortage=pureMax and (query.target or 0)-pureMax
     frame.materialNote:SetText(left and shortage and shortage>0 and
@@ -335,8 +352,8 @@ redraw=function()
         local r=left
         if side==2 then r=right end
         displayed[side]=r and r.row.gear
-        local rankLabel=preview and preview.side==side and "미리보기" or "측정 세트 1위"
-        frame.head[side]:SetText((side==1 and mode or "혼합 허용")..(pin and " ◆" or "")..(r and string.format(" · %s · %.1f %s",rankLabel,r.score,unit) or ""))
+        local rankLabel=r and r.custom and "커스텀" or preview and preview.side==side and "미리보기" or "측정 세트 1위"
+        frame.head[side]:SetText((side==1 and mode or "혼합 허용")..(pin and " ◆" or "")..(r and (" · "..rankLabel.." · "..(r.score and string.format("%.1f %s",r.score,unit) or unit.." 미측정")) or ""))
         frame.status[side]:SetText(limit and (ns.planStatus(r,side==1 and c or nil)..(r and string.format(" · %.1f / %.1f%%",r.hit,query.target)..(r.hit>query.target and string.format(" · %.1f%%p 초과",r.hit-query.target) or "") or "")) or (r and "치유 기준" or "조건에 맞는 후보 없음"))
         if not r and ref and activeRank and activeRank~=ref then
             frame.status[side]:SetText("선택 특성·고정 조건의 측정 후보 없음")
@@ -352,7 +369,7 @@ redraw=function()
             if side==1 then opposite=right end
             local differs = r and opposite and id ~= opposite.row.gear[slot]
             if side==1 and differs then changed[#changed+1]=slot==17 and "성물" or ns.slotNames[slot] end
-            b.delta=ns.swapDelta(role,opposite and opposite.row,slot,id,activeRank)
+            b.delta=opposite and opposite.score and ns.swapDelta(role,opposite and opposite.row,slot,id,activeRank)
             b.unmeasured=opposite and id and b.delta==nil
             b.unit=unit
             if id and id>0 then
@@ -372,6 +389,8 @@ redraw=function()
     if left and right then
         if left.short>0 or right.short>0 then
             delta=" · 적중 목표 미달 · 동조건 성능 비교 보류"
+        elseif not left.score or not right.score then
+            delta=" · 커스텀 조합 성능 미측정"
         elseif #changed==0 then
             delta=" · 양쪽 장비 동일"
         else
@@ -430,7 +449,7 @@ redraw=function()
                 criteria=criteria..string.format("\n%s 등록 장비 최대 적중 %.1f%%",label,maxHit)
                 local result=right
                 if side==1 then result=left end
-                if not preview and result and maxHit>=(query.target or 0) and (not result or result.short>0) then
+                if not preview and result and not result.custom and maxHit>=(query.target or 0) and (not result or result.short>0) then
                     frame.status[side]:SetText("목표 달성 가능 · 충족한 측정 후보 없음")
                 end
             end
@@ -446,7 +465,7 @@ redraw=function()
             end
         end
     end
-    if unit=="DPS" and not preview and left and left.other==0 and left.short==0 then
+    if unit=="DPS" and not preview and left and not left.custom and left.other==0 and left.short==0 then
         local step,slot=ns.oneArmorUpgrade(c,role,query,left)
         if step then
             criteria=criteria..string.format("\n한 부위만 교체 · %s · %s · %+.2f DPS",

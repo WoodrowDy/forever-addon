@@ -177,6 +177,21 @@ assert(not BiSFitCharacter.profiles.balance.pins[1])
 assert(BiSFitCharacter.profiles.balance.pins[2])
 plannerClick("오른쪽 고정 해제")
 assert(not BiSFitCharacter.profiles.balance.pins[2])
+local before,opposite=gearButton.item,rightButton.item
+gearButton.hooks.OnClick(gearButton,"LeftButton")
+plannerClick("커스텀 · 전체 EP 순위")
+local picked
+for _,entry in ipairs(nodes) do
+    if rawget(entry,"id") and entry:IsShown() and entry.id~=before then
+        picked=entry.id
+        entry.hooks.OnClick(entry)
+        break
+    end
+end
+assert(picked and gearButton.item==picked and rightButton.item==opposite)
+plannerClick("추천 세트로 초기화")
+assert(gearButton.item==before and rightButton.item==opposite)
+print("OK: custom EP selection, independent column, reset")
 local h,m=ns.healingBudget(100,2,50,100,0)
 assert(h==200/180 and m==0)
 local more,ending=ns.healingBudget(100,2,50,100,5)

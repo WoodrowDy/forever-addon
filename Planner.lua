@@ -249,6 +249,6 @@ end
 function ns.customScore(role,gear,rank)
     local key=table.concat(gear,",")
     for _,row in ipairs(ns.planRows(role)) do
-        if table.concat(row.gear,",")==key then return roleScore(role,row,rank) end
+        if table.concat(row.gear,",")==key then return roleScore(role,row,rank),row end
     end
 end
