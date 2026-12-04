@@ -18,8 +18,8 @@ runs:
       uses: actions/cache@v4
       with:
         path: .sim-cache
-        key: sim-v2-${{ hashFiles('measure') }}-${{ inputs.bucket }}-${{ inputs.snapshot }}
-        restore-keys: sim-v2-${{ hashFiles('measure') }}-${{ inputs.bucket }}-
+        key: sim-v3-${{ hashFiles('measure') }}-${{ inputs.bucket }}-${{ inputs.snapshot }}
+        restore-keys: sim-v3-${{ hashFiles('measure') }}-${{ inputs.bucket }}-
 
     # Overlay small selected-run snapshots when this full worker is not up-to-date.
     # The simulator indexes each file by its binary and complete request.
@@ -28,19 +28,19 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: .sim-cache
-        key: sim-v2-${{ hashFiles('measure') }}-selected-enhancement-
-        restore-keys: sim-v2-${{ hashFiles('measure') }}-selected-enhancement-
+        key: sim-v3-${{ hashFiles('measure') }}-selected-enhancement-
+        restore-keys: sim-v3-${{ hashFiles('measure') }}-selected-enhancement-
     - name: Import selected elemental runs
       if: steps.worker.outputs.cache-hit != 'true' && inputs.role == 'shaman'
       uses: actions/cache/restore@v4
       with:
         path: .sim-cache
-        key: sim-v2-${{ hashFiles('measure') }}-selected-elemental-
-        restore-keys: sim-v2-${{ hashFiles('measure') }}-selected-elemental-
+        key: sim-v3-${{ hashFiles('measure') }}-selected-elemental-
+        restore-keys: sim-v3-${{ hashFiles('measure') }}-selected-elemental-
     - name: Import selected druid runs
       if: steps.worker.outputs.cache-hit != 'true' && (inputs.role == 'balance' || inputs.role == 'cat')
       uses: actions/cache/restore@v4
       with:
         path: .sim-cache
-        key: sim-v2-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-
-        restore-keys: sim-v2-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-
+        key: sim-v3-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-
+        restore-keys: sim-v3-${{ hashFiles('measure') }}-selected-${{ inputs.role }}-

@@ -1,0 +1,28 @@
+name: Check out the simulator matching the bundled reference profiles
+description: Verify the WoWSims revision and all talent profiles before measuring or using cached results.
+inputs:
+  upstream_ref:
+    description: Optional WoWSims ref resolving to the supported revision
+    required: false
+outputs:
+  revision:
+    description: Verified WoWSims commit
+    value: ${{ steps.pin.outputs.revision }}
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: |
+        revision=$(PYTHONPATH=dev python3 -c 'from talent_profiles import UPSTREAM_REVISION; print(UPSTREAM_REVISION)')
+        echo "revision=$revision" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@v4
+      with:
+        repository: wowsims/forever
+        ref: ${{ inputs.upstream_ref || steps.pin.outputs.revision }}
+        path: upstream
+        persist-credentials: false
+    - name: Validate talent points and simulator revision
+      shell: bash
+      run: |
+        PYTHONPATH=dev python3 -c 'from pathlib import Path; from talent_profiles import validate_profiles; validate_profiles(Path("upstream"))'

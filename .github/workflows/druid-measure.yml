@@ -1,0 +1,88 @@
+name: Measure a druid specialization
+on:
+  workflow_call:
+    inputs:
+      role:
+        required: true
+        type: string
+      snapshot:
+        required: true
+        type: string
+permissions:
+  contents: read
+env:
+  BISFIT_SIM_CACHE: .sim-cache
+  BISFIT_SIM_STATS: .sim-counts.tsv
+jobs:
+  baseline:
+    name: 드루이드 · 기본 측정 (${{ inputs.role }}, ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulation-inputs
+      - run: chmod +x measure
+      - uses: ./.github/actions/cache-measurements
+        with:
+          bucket: druid-baseline-${{ inputs.role }}-${{ matrix.part }}
+          role: ${{ inputs.role }}
+          snapshot: ${{ inputs.snapshot }}
+      - name: Measure baseline sets
+        env:
+          ROLE: ${{ inputs.role }}
+          PART: ${{ matrix.part }}
+        run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure baseline "$ROLE" "$PART"
+      - run: bash dev/cache_summary.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: baseline-${{ inputs.role }}-${{ matrix.part }}
+          path: baseline-*.json
+          if-no-files-found: error
+  finalists:
+    name: 드루이드 · 후속 측정 (${{ inputs.role }}, ${{ matrix.part }})
+    needs: baseline
+    if: inputs.role == 'balance' || inputs.role == 'cat'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulation-inputs
+      - run: chmod +x measure
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: baseline-${{ inputs.role }}-*
+          merge-multiple: true
+      - uses: ./.github/actions/cache-measurements
+        with:
+          bucket: druid-final-${{ inputs.role }}-${{ matrix.part }}
+          role: ${{ inputs.role }}
+          snapshot: ${{ inputs.snapshot }}
+      - name: Measure finalists and hit ranks
+        env:
+          ROLE: ${{ inputs.role }}
+          PART: ${{ matrix.part }}
+        run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure final "$ROLE" "$PART"
+      - run: bash dev/cache_summary.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-${{ inputs.role }}-${{ matrix.part }}
+          path: final-*.json
+          if-no-files-found: error

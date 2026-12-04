@@ -1,5 +1,11 @@
 {
   "type": "TypeAPL",
+  "simple": {
+    "specRotationJson": "{}",
+    "cooldowns": {
+      "hpPercentForDefensives": 0.4
+    }
+  },
   "prepullActions": [
     {
       "action": {
@@ -357,7 +363,7 @@
       }
     },
     {
-      "notes": "Use Enrage when rage is below Lacerate\u2019s cost",
+      "notes": "Use Enrage when rage is below Lacerate’s cost",
       "action": {
         "condition": {
           "and": {
@@ -365,7 +371,8 @@
               {
                 "spellIsKnown": {
                   "spellId": {
-                    "spellId": 1235827
+                    "spellId": 1235827,
+                    "rank": 3
                   }
                 }
               },
@@ -381,7 +388,8 @@
                   "rhs": {
                     "spellCurrentCost": {
                       "spellId": {
-                        "spellId": 1235827
+                        "spellId": 1235827,
+                        "rank": 3
                       }
                     }
                   }
@@ -419,12 +427,16 @@
               {
                 "spellIsKnown": {
                   "spellId": {
-                    "spellId": 9907
+                    "spellId": 9907,
+                    "rank": 4
                   }
                 }
               },
               {
                 "auraShouldRefresh": {
+                  "sourceUnit": {
+                    "type": "CurrentTarget"
+                  },
                   "auraId": {
                     "spellId": 9907
                   },
@@ -432,9 +444,6 @@
                     "const": {
                       "val": "0s"
                     }
-                  },
-                  "sourceUnit": {
-                    "type": "CurrentTarget"
                   }
                 }
               }
@@ -443,7 +452,8 @@
         },
         "castSpell": {
           "spellId": {
-            "spellId": 9907
+            "spellId": 9907,
+            "rank": 4
           }
         }
       }
@@ -462,7 +472,8 @@
         },
         "castSpell": {
           "spellId": {
-            "spellId": 9898
+            "spellId": 9898,
+            "rank": 5
           }
         }
       }
@@ -473,23 +484,66 @@
         "condition": {
           "spellIsKnown": {
             "spellId": {
-              "spellId": 1238070
+              "spellId": 1238070,
+              "rank": 3
             }
           }
         },
         "castSpell": {
           "spellId": {
-            "spellId": 1238070
+            "spellId": 1238070,
+            "rank": 3
           }
         }
       }
     },
     {
-      "notes": "Build or refresh Lacerate when no higher-priority attack needs the global",
+      "notes": "Build or refresh Lacerate when no higher-priority attack needs the global and bleeds can land",
       "action": {
+        "condition": {
+          "not": {
+            "val": {
+              "targetIsBleedImmune": {}
+            }
+          }
+        },
         "castSpell": {
           "spellId": {
-            "spellId": 1235827
+            "spellId": 1235827,
+            "rank": 3
+          }
+        }
+      }
+    },
+    {
+      "notes": "Bleeds cannot land on this target: Swipe takes Lacerate's global when rage allows",
+      "action": {
+        "condition": {
+          "and": {
+            "vals": [
+              {
+                "targetIsBleedImmune": {}
+              },
+              {
+                "cmp": {
+                  "op": "OpGe",
+                  "lhs": {
+                    "currentRage": {}
+                  },
+                  "rhs": {
+                    "variableRef": {
+                      "name": "Bleed-immune Swipe minimum rage"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "castSpell": {
+          "spellId": {
+            "spellId": 9908,
+            "rank": 5
           }
         }
       }
@@ -529,16 +583,12 @@
       }
     }
   ],
-  "simple": {
-    "cooldowns": {
-      "hpPercentForDefensives": 0.4
-    }
-  },
   "groups": [
     {
       "name": "Optional on-use items",
       "actions": [
         {
+          "hide": true,
           "notes": "Enable Earthstrike when equipped",
           "action": {
             "condition": {
@@ -553,11 +603,11 @@
                 "itemId": 21180
               }
             }
-          },
-          "hide": true
+          }
         },
         {
-          "notes": "Enable Slayer\u2019s Crest when equipped",
+          "hide": true,
+          "notes": "Enable Slayer’s Crest when equipped",
           "action": {
             "condition": {
               "spellIsKnown": {
@@ -571,10 +621,10 @@
                 "itemId": 23041
               }
             }
-          },
-          "hide": true
+          }
         },
         {
+          "hide": true,
           "notes": "Enable Badge of the Swarmguard when equipped",
           "action": {
             "condition": {
@@ -589,10 +639,10 @@
                 "itemId": 21670
               }
             }
-          },
-          "hide": true
+          }
         },
         {
+          "hide": true,
           "notes": "Enable Jom Gabbar when equipped",
           "action": {
             "condition": {
@@ -607,10 +657,10 @@
                 "spellId": 29602
               }
             }
-          },
-          "hide": true
+          }
         },
         {
+          "hide": true,
           "notes": "Enable Kiss of the Spider when equipped",
           "action": {
             "condition": {
@@ -625,10 +675,10 @@
                 "itemId": 22954
               }
             }
-          },
-          "hide": true
+          }
         },
         {
+          "hide": true,
           "notes": "Enable Molten Heart of the Mountain when equipped",
           "action": {
             "condition": {
@@ -643,10 +693,10 @@
                 "itemId": 249470
               }
             }
-          },
-          "hide": true
+          }
         },
         {
+          "hide": true,
           "notes": "Enable Flamebreak Talisman when equipped",
           "action": {
             "condition": {
@@ -661,10 +711,10 @@
                 "itemId": 280071
               }
             }
-          },
-          "hide": true
+          }
         },
         {
+          "hide": true,
           "notes": "Enable Adaptive Combat Assistant at 40% health or lower",
           "action": {
             "condition": {
@@ -698,10 +748,10 @@
                 "itemId": 272437
               }
             }
-          },
-          "hide": true
+          }
         },
         {
+          "hide": true,
           "notes": "Enable Smoking Heart of the Mountain at 40% health or lower",
           "action": {
             "condition": {
@@ -735,10 +785,10 @@
                 "itemId": 11811
               }
             }
-          },
-          "hide": true
+          }
         },
         {
+          "hide": true,
           "notes": "Enable Arena Grand Master at 40% health or lower",
           "action": {
             "condition": {
@@ -772,8 +822,7 @@
                 "itemId": 19024
               }
             }
-          },
-          "hide": true
+          }
         }
       ]
     }
@@ -804,6 +853,14 @@
       }
     },
     {
+      "name": "Bleed-immune Swipe minimum rage",
+      "value": {
+        "const": {
+          "val": "30"
+        }
+      }
+    },
+    {
       "name": "Attack-power reduction is covered",
       "value": {
         "or": {
@@ -812,6 +869,9 @@
               "not": {
                 "val": {
                   "auraShouldRefresh": {
+                    "sourceUnit": {
+                      "type": "CurrentTarget"
+                    },
                     "auraId": {
                       "spellId": 9898
                     },
@@ -919,7 +979,8 @@
                 "val": {
                   "spellIsKnown": {
                     "spellId": {
-                      "spellId": 1238070
+                      "spellId": 1238070,
+                      "rank": 3
                     }
                   }
                 }
@@ -931,7 +992,8 @@
                 "lhs": {
                   "spellTimeToReady": {
                     "spellId": {
-                      "spellId": 1238070
+                      "spellId": 1238070,
+                      "rank": 3
                     }
                   }
                 },
@@ -955,7 +1017,8 @@
                       "spellCurrentCost": {
                         "spellId": {
                           "spellId": 9881,
-                          "tag": 1
+                          "tag": 1,
+                          "rank": 7
                         }
                       }
                     }
@@ -964,7 +1027,8 @@
                 "rhs": {
                   "spellCurrentCost": {
                     "spellId": {
-                      "spellId": 1238070
+                      "spellId": 1238070,
+                      "rank": 3
                     }
                   }
                 }

@@ -5,8 +5,9 @@ import tempfile
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from role_benchmarks import SPECS, measure
-from self_buffs import DPS_ITERATIONS, shaman_profiles
+from role_benchmarks import measure
+from self_buffs import DRUID_ROLES, DPS_ITERATIONS, role_profile, shaman_profiles
+from talent_profiles import DPS_RANK_LIMITS, talents_for, reference_rank
 
 
 def check_request(raid):
@@ -47,7 +48,26 @@ if __name__ == '__main__':
                 prepull = player['rotation']['prepullActions']
                 assert 10442 in [row['action']['castSpell']['spellId']['spellId'] for row in prepull]
 
-        for role in SPECS:
+        # A rank choice may change the registered allocation, never target, APL,
+        # buffs, seed, timings or simulation duration for that role.
+        settings = {'enhancement': (5, 100), 'elemental': (20, 100),
+                    'balance': (20, 100), 'cat': (25, 250)}
+        target = profiles['elemental']['encounter']
+        assert target['duration'] == 300 and target['durationVariation'] == 60
+        assert [t['level'] for t in target['targets']] == [63]
+        for role, maximum in DPS_RANK_LIMITS.items():
+            base = role_profile(checkout, role, DPS_ITERATIONS)
+            assert base == role_profile(checkout, role, DPS_ITERATIONS, reference_rank(role))
+            assert base['encounter'] == target
+            player = base['raid']['parties'][0]['players'][0]
+            assert (player['distanceFromTarget'], player['reactionTimeMs']) == settings[role]
+            for rank in range(maximum + 1):
+                candidate = role_profile(checkout, role, DPS_ITERATIONS, rank)
+                changed = candidate['raid']['parties'][0]['players'][0]
+                assert changed['talentsString'] == talents_for(role, rank)
+                changed['talentsString'] = player['talentsString']
+                assert base == candidate
+        for role in DRUID_ROLES:
             # Capture the request at the same boundary used by baseline, ranks and confirmations.
             with patch('role_benchmarks.subprocess.run') as run:
                 run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps({

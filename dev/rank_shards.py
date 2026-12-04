@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from shard import gear_shard
+from talent_profiles import DPS_RANK_LIMITS, reference_rank, talents_for
 
 parts = 16
 base = Path('Data.lua')
@@ -17,7 +18,9 @@ batches = [[] for _ in range(parts)]
 for role in ('enhancement', 'elemental'):
     section = data.split(role+'={{', 1)[1].split('={{', 1)[0]
     build = re.search('^'+role+'="([^"]+)"', data, re.M)[1]
-    ref = int(build.split('-')[2][1:2] or '0')
+    if build != talents_for(role):
+        raise ValueError(f'{role} baseline does not match the registered reference build')
+    ref = reference_rank(role)
     for index, gear in enumerate(re.findall(r'gear=\{([\d,]+)\}', section), 1):
         items = list(map(int, gear.split(',')))
         batches[gear_shard(role, items, parts)].append((role, index, items, ref))
@@ -26,7 +29,8 @@ if {r[0] for batch in batches for r in batch} != {'enhancement','elemental'}:
     raise ValueError('Missing shaman measurement rows')
 
 if sys.argv[1] == 'merge':
-    output = []
+    # Reuse one Lua local; a local declaration per row exhausts Lua 5.1's prototype limit.
+    output = ['local r']
     for part in range(parts):
         artifact = json.loads(Path(f'rank-{part}.json').read_text())
         batch = batches[part]
@@ -35,15 +39,15 @@ if sys.argv[1] == 'merge':
             raise ValueError('Rank shard does not match base data')
         for (role, index, _, ref), values in zip(batch,artifact['scores']):
             scores = []
-            for rank in range(6):
+            for rank in range(DPS_RANK_LIMITS[role] + 1):
                 if rank == ref:
-                    scores.append('{r.perf,r.se}')
+                    scores.append('{r.dps,r.se}')
                 else:
                     dps,se = values[str(rank)]
                     if not (math.isfinite(dps) and dps > 0 and math.isfinite(se) and se >= 0):
                         raise ValueError('Invalid measurement')
                     scores.append('{%s,%s}' % (dps,se))
-            output.append('do local r=ns.data.sets.%s[%d];r.ranks={%s} end' %
+            output.append('r=ns.data.sets.%s[%d];r.ranks={%s}' %
                           (role,index,','.join(scores)))
     base.write_text(data+'\n'+'\n'.join(output)+'\n')
 else:

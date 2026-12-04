@@ -4,37 +4,36 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import subprocess
 import time
 
 from role_benchmarks import measure
 from self_buffs import DPS_ITERATIONS, MEASUREMENT_PROFILE
-
-MAX_RANK = {"enhancement": 5, "elemental": 5, "balance": 2, "cat": 2}
+from talent_profiles import DPS_RANK_LIMITS, UPSTREAM_REVISION, talents_for, validate_profiles
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("upstream", type=Path)
     parser.add_argument("helper", type=Path)
-    parser.add_argument("role", choices=MAX_RANK)
+    parser.add_argument("role", choices=DPS_RANK_LIMITS)
     parser.add_argument("rank", type=int)
     parser.add_argument("--start", type=int, default=1)
     parser.add_argument("--count", type=int, default=2)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--lua", default="lua5.1")
     args = parser.parse_args()
-    if not 0 <= args.rank <= MAX_RANK[args.role]:
-        parser.error(f"{args.role} supports hit rank 0–{MAX_RANK[args.role]}")
+    if not 0 <= args.rank <= DPS_RANK_LIMITS[args.role]:
+        parser.error(f"{args.role} supports hit rank 0–{DPS_RANK_LIMITS[args.role]}")
     if args.start < 1 or not 1 <= args.count <= 32:
         parser.error("start must be positive and count must be 1–32")
 
     upstream = args.upstream.resolve()
     helper = args.helper.resolve()
     revision = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
-    if not re.fullmatch("[0-9a-f]{40}", revision):
-        raise ValueError("Unable to resolve WoWSims commit")
+    if revision != UPSTREAM_REVISION:
+        raise ValueError(f'{MEASUREMENT_PROFILE} requires WoWSims {UPSTREAM_REVISION}, received {revision}')
+    validate_profiles()
     rows = subprocess.check_output(
         [args.lua, "dev/selected_sets.lua", args.role, str(args.start), str(args.count)], text=True,
     ).splitlines()
@@ -75,6 +74,7 @@ def main():
         "addon_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "role": args.role,
         "hit_rank": args.rank,
+        "talents": talents_for(args.role, args.rank),
         "measurement_profile": MEASUREMENT_PROFILE,
         "iterations": DPS_ITERATIONS,
         "measurement_seconds": round(time.monotonic() - started, 2),

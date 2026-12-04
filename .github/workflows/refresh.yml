@@ -5,44 +5,34 @@ on:
   workflow_dispatch:
     inputs:
       upstream_ref:
-        description: 'WoWSims revision or branch'
-        default: master
-        required: true
+        description: 'WoWSims ref (leave empty to use the verified version)'
+        required: false
 permissions:
   contents: read
 env:
   BISFIT_SIM_CACHE: .sim-cache
   BISFIT_SIM_STATS: .sim-counts.tsv
 jobs:
-  inputs:
-    name: 공통 · 입력과 캐시 확인
+  prepare:
+    name: 공통 · 입력 검증과 측정 엔진 준비
     runs-on: ubuntu-latest
     outputs:
-      revision: ${{ steps.input.outputs.revision }}
+      revision: ${{ steps.engine.outputs.revision }}
       key: ${{ steps.input.outputs.key }}
       hit: ${{ steps.probe.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - id: engine
+        uses: ./.github/actions/checkout-simulator
         with:
-          repository: wowsims/forever
-          ref: ${{ inputs.upstream_ref || 'master' }}
-          path: upstream
-          persist-credentials: false
+          upstream_ref: ${{ inputs.upstream_ref }}
       - id: input
         env:
-          # Include every generator input, including Lua used to select finalists.
-          # UI, tests and ZIP tooling are exercised again when restoring the result.
+          REVISION: ${{ steps.engine.outputs.revision }}
           CONFIG: >-
-            ${{ hashFiles('dev/reference/**', 'dev/self_buff*', 'dev/measure.go',
-                'dev/catalog.ts', 'dev/druid_catalog.ts', 'dev/search.ts', 'dev/refresh.ts',
-                'dev/rank_shards.py', 'dev/shard.py', 'dev/planner_data.py', 'dev/role_benchmarks.py',
-                'dev/hit_caps.ts', 'dev/confirm_dps.py', 'dev/close_sets.lua',
-                'Compare.lua', 'Planner.lua', 'Classes/**', '.github/actions/build-measure/**') }}
-        run: |
-          revision=$(git -C upstream rev-parse HEAD)
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
-          echo "key=bisfit-verified-v2-$revision-$CONFIG" >> "$GITHUB_OUTPUT"
+            ${{ hashFiles('dev/reference/**', 'dev/*.py', 'dev/*.ts', 'dev/*.lua', 'dev/*.json', 'dev/measure.go',
+                '!dev/test*', 'Compare.lua', 'Planner.lua', 'Classes/**', '.github/actions/build-measure/**') }}
+        run: echo "key=bisfit-verified-v3-$REVISION-$CONFIG" >> "$GITHUB_OUTPUT"
       - id: probe
         uses: actions/cache/restore@v4
         with:
@@ -58,80 +48,60 @@ jobs:
           else
             echo 'Verified data not found. Workers will reuse matching individual requests.' >> "$GITHUB_STEP_SUMMARY"
           fi
-  shaman_baseline:
-    name: 주술사 · 기본 측정
-    needs: inputs
-    if: needs.inputs.outputs.hit != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: wowsims/forever
-          ref: ${{ needs.inputs.outputs.revision }}
-          path: upstream
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
       - uses: ./.github/actions/build-measure
-      - uses: ./.github/actions/cache-measurements
-        with:
-          bucket: shaman-base
-          role: shaman
-          snapshot: ${{ needs.inputs.outputs.key }}
-      - name: Measure shaman candidate sets
-        run: node dev/refresh.ts upstream ./measure
-      - run: bash dev/cache_summary.sh
-      - run: |
-          mkdir -p rank-input/upstream/assets/database
-          cp measure rank-input/
-          cp upstream/assets/database/db.json rank-input/upstream/assets/database/
-          cp Data.lua rank-input/
+        if: steps.probe.outputs.cache-hit != 'true'
+      - name: Record engine revision for class workers
+        if: steps.probe.outputs.cache-hit != 'true'
+        env:
+          REVISION: ${{ steps.engine.outputs.revision }}
+        run: echo "$REVISION" > upstream/BISFIT_REVISION
       - uses: actions/upload-artifact@v4
+        if: steps.probe.outputs.cache-hit != 'true'
         with:
-          name: rank-input
-          path: rank-input/
-          retention-days: 1
-  druid_baseline:
-    name: 드루이드 · 기본 측정 (${{ matrix.role }}, ${{ matrix.part }})
-    needs: [inputs, shaman_baseline]
-    strategy:
-      fail-fast: false
-      matrix:
-        role: [balance, cat, bear, druidHeal]
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/download-artifact@v4
-        with:
-          name: rank-input
-      - run: chmod +x measure
-      - uses: ./.github/actions/cache-measurements
-        with:
-          bucket: druid-baseline-${{ matrix.role }}-${{ matrix.part }}
-          role: ${{ matrix.role }}
-          snapshot: ${{ needs.inputs.outputs.key }}
-      - run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure baseline ${{ matrix.role }} ${{ matrix.part }}
-      - run: bash dev/cache_summary.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: baseline-${{ matrix.role }}-${{ matrix.part }}
-          path: baseline-*.json
+          name: simulation-inputs
+          path: |
+            measure
+            upstream/assets/database/db.json
+            upstream/BISFIT_REVISION
           if-no-files-found: error
-  druid_final:
-    name: 드루이드 · 후속 측정 (${{ matrix.role }}, ${{ matrix.part }})
-    needs: [inputs, shaman_baseline, druid_baseline]
+  shaman_base_shards:
+    name: 주술사 · 기본 측정 (${{ matrix.part }})
+    needs: prepare
+    if: needs.prepare.outputs.hit != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
-        role: [balance, cat, bear, druidHeal]
         part: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulation-inputs
+      - run: chmod +x measure
+      - uses: ./.github/actions/cache-measurements
+        with:
+          bucket: shaman-base-${{ matrix.part }}
+          role: shaman
+          snapshot: ${{ needs.prepare.outputs.key }}
+      - name: Measure shaman baseline shard
+        env:
+          REVISION: ${{ needs.prepare.outputs.revision }}
+          PART: ${{ matrix.part }}
+        run: node dev/refresh.ts upstream ./measure "$REVISION" --base-shard "$PART"
+      - run: bash dev/cache_summary.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shaman-baseline-${{ matrix.part }}
+          path: shaman-base-*.json
+          if-no-files-found: error
+  shaman_baseline:
+    name: 주술사 · 기본 결과 취합과 후속 측정
+    needs: [prepare, shaman_base_shards]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -141,28 +111,42 @@ jobs:
           node-version: '24'
       - uses: actions/download-artifact@v4
         with:
-          name: rank-input
+          name: simulation-inputs
       - run: chmod +x measure
       - uses: actions/download-artifact@v4
         with:
-          pattern: baseline-${{ matrix.role }}-*
+          pattern: shaman-baseline-*
           merge-multiple: true
       - uses: ./.github/actions/cache-measurements
-        if: matrix.role == 'balance' || matrix.role == 'cat'
         with:
-          bucket: druid-final-${{ matrix.role }}-${{ matrix.part }}
-          role: ${{ matrix.role }}
-          snapshot: ${{ needs.inputs.outputs.key }}
-      - run: python3 dev/planner_data.py upstream/assets/database/db.json ./measure final ${{ matrix.role }} ${{ matrix.part }}
+          bucket: shaman-followups
+          role: shaman
+          snapshot: ${{ needs.prepare.outputs.key }}
+      - name: Assemble baseline shards and measure shaman finalists
+        env:
+          REVISION: ${{ needs.prepare.outputs.revision }}
+        run: node dev/refresh.ts upstream ./measure "$REVISION" --assemble-base
       - run: bash dev/cache_summary.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: final-${{ matrix.role }}-${{ matrix.part }}
-          path: final-*.json
+          name: shaman-base
+          path: Data.lua
           if-no-files-found: error
+  druid_roles:
+    name: 드루이드 · ${{ matrix.role }}
+    needs: prepare
+    if: needs.prepare.outputs.hit != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [balance, cat, bear, druidHeal]
+    uses: ./.github/workflows/druid-measure.yml
+    with:
+      role: ${{ matrix.role }}
+      snapshot: ${{ needs.prepare.outputs.key }}
   assemble_and_confirm:
     name: 드루이드 결과 취합 · 두 직업 DPS 재검증
-    needs: [inputs, shaman_baseline, druid_final]
+    needs: [prepare, shaman_baseline, druid_roles]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -172,8 +156,11 @@ jobs:
           node-version: '24'
       - uses: actions/download-artifact@v4
         with:
-          name: rank-input
+          name: simulation-inputs
       - run: chmod +x measure
+      - uses: actions/download-artifact@v4
+        with:
+          name: shaman-base
       - uses: actions/download-artifact@v4
         with:
           pattern: baseline-*
@@ -188,7 +175,7 @@ jobs:
       - uses: ./.github/actions/cache-measurements
         with:
           bucket: confirm
-          snapshot: ${{ needs.inputs.outputs.key }}
+          snapshot: ${{ needs.prepare.outputs.key }}
       - name: Confirm close finalists
         run: |
           sudo apt-get install -y lua5.1
@@ -203,7 +190,7 @@ jobs:
             ConfirmedDPS.lua
   shaman_hit_ranks:
     name: 주술사 · 적중 특성별 측정 (${{ matrix.shard }})
-    needs: [inputs, shaman_baseline]
+    needs: [prepare, shaman_baseline]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
@@ -216,52 +203,54 @@ jobs:
           node-version: '24'
       - uses: actions/download-artifact@v4
         with:
-          name: rank-input
+          name: simulation-inputs
       - run: chmod +x measure
+      - uses: actions/download-artifact@v4
+        with:
+          name: shaman-base
       - uses: ./.github/actions/cache-measurements
         with:
           bucket: rank-${{ matrix.shard }}
           role: shaman
-          snapshot: ${{ needs.inputs.outputs.key }}
+          snapshot: ${{ needs.prepare.outputs.key }}
       - run: python3 dev/rank_shards.py ${{ matrix.shard }} upstream ./measure
       - run: bash dev/cache_summary.sh
       - uses: actions/upload-artifact@v4
         with:
           name: ranks-${{ matrix.shard }}
           path: rank-*.json
-          retention-days: 1
   package:
     name: 공통 · 설치 ZIP 생성
-    needs: [inputs, shaman_baseline, shaman_hit_ranks, assemble_and_confirm]
+    needs: [prepare, shaman_hit_ranks, assemble_and_confirm]
     if: >-
-      always() && !cancelled() && needs.inputs.result == 'success' &&
-      (needs.inputs.outputs.hit == 'true' ||
+      always() && !cancelled() && needs.prepare.result == 'success' &&
+      (needs.prepare.outputs.hit == 'true' ||
       (needs.shaman_hit_ranks.result == 'success' && needs.assemble_and_confirm.result == 'success'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        if: needs.inputs.outputs.hit != 'true'
+        if: needs.prepare.outputs.hit != 'true'
         with:
-          name: rank-input
+          name: shaman-base
       - uses: actions/download-artifact@v4
-        if: needs.inputs.outputs.hit != 'true'
+        if: needs.prepare.outputs.hit != 'true'
         with:
           name: druid-results
       - uses: actions/download-artifact@v4
-        if: needs.inputs.outputs.hit != 'true'
+        if: needs.prepare.outputs.hit != 'true'
         with:
           pattern: ranks-*
           merge-multiple: true
       - uses: actions/cache/restore@v4
-        if: needs.inputs.outputs.hit == 'true'
+        if: needs.prepare.outputs.hit == 'true'
         with:
           fail-on-cache-miss: true
           path: verified-data
-          key: ${{ needs.inputs.outputs.key }}
-      - if: needs.inputs.outputs.hit == 'true'
+          key: ${{ needs.prepare.outputs.key }}
+      - if: needs.prepare.outputs.hit == 'true'
         run: cp verified-data/*.lua .
-      - if: needs.inputs.outputs.hit != 'true'
+      - if: needs.prepare.outputs.hit != 'true'
         run: python3 dev/rank_shards.py merge
       - name: Test and package current addon
         run: |
@@ -269,15 +258,15 @@ jobs:
           sudo apt-get install -y lua5.1
           lua5.1 dev/test.lua
           python3 dev/package.py
-      - if: needs.inputs.outputs.hit != 'true'
+      - if: needs.prepare.outputs.hit != 'true'
         run: |
           mkdir -p verified-data
           cp Data.lua PlannerData.lua HitCaps.lua ConfirmedDPS.lua verified-data/
       - uses: actions/cache/save@v4
-        if: needs.inputs.outputs.hit != 'true'
+        if: needs.prepare.outputs.hit != 'true'
         with:
           path: verified-data
-          key: ${{ needs.inputs.outputs.key }}
+          key: ${{ needs.prepare.outputs.key }}
       - uses: actions/upload-artifact@v4
         with:
           name: BiSFit-tested-build

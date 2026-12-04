@@ -1,35 +1,9 @@
+import fs from "node:fs";
 import { armorSlots, type Item } from "./catalog.ts";
 export type Spec = "enhancement" | "elemental" | "restoration";
 export const specs: Spec[] = ["enhancement", "elemental", "restoration"];
-const weights: Record<Spec, Record<number, number>> = {
-  enhancement: {
-    0: 2.2,
-    1: 1.32,
-    3: 1.99,
-    14: 1,
-    17: 5.2,
-    18: 2.42,
-    19: 2.81,
-    21: 3.5,
-    20: 0.37,
-    5: 1.27,
-    10: 0.72,
-    12: 2.52,
-  },
-  elemental: {
-    3: 0.19,
-    13: 0.02,
-    5: 1,
-    7: 0.31,
-    10: 0.69,
-    12: 1.81,
-    17: 1.18,
-    18: 0.61,
-    19: 1.23,
-    31: 0.04,
-  },
-  restoration: { 4: 1, 3: 0.1, 18: 0.55, 19: 0.75, 31: 0.12 },
-};
+const epConfig = JSON.parse(fs.readFileSync(new URL("./ep_weights.json", import.meta.url), "utf8"));
+const weights: Record<Spec, Record<number, number>> = epConfig.stats;
 const emphasis: Record<Spec, number[]> = {
   enhancement: [
     15062, 15063, 15065, 19044, 19049, 277117, 14503, 12927, 11726, 14615, 14614, 14612, 14616, 11815, 272437,
@@ -48,17 +22,19 @@ function pairable(a: Item, b: Item) {
     !([13965, 13968].includes(a.id) && [13965, 13968].includes(b.id))
   );
 }
+export function itemEP(item: Item, spec: Spec): number {
+  const statWeights = weights[spec];
+  return Object.entries(item.rating).reduce(
+    (sum, [key, value]) => sum + (statWeights[Number(key)] ?? 0) * value, 0,
+  ) + (epConfig.weaponDps[spec] ?? 0) * item.dps;
+}
+
 export function search(items: Item[], spec: Spec) {
   const gears = new Map<string, number[]>(),
     byID = new Map(items.map((i) => [i.id, i]));
   const wanted = new Set(emphasis[spec]);
   const statWeights = weights[spec],
     hitCap = spec === "enhancement" ? 80 : 170;
-  const single = (a: Item) =>
-    Object.entries(a.rating).reduce(
-      (n, [k, v]) => n + (statWeights[+k] ?? 0) * v,
-      0,
-    ) + (spec === "enhancement" ? 14.18 * a.dps : 0);
   function option(ids: number[]): Option {
     let value = 0,
       hit = 0,
@@ -66,7 +42,7 @@ export function search(items: Item[], spec: Spec) {
     for (const id of ids) {
       const a = byID.get(id);
       if (a) {
-        value += single(a);
+        value += itemEP(a, spec);
         hit += a.rating[17] ?? 0;
         exp += a.rating[21] ?? 0;
       }

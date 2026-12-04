@@ -18,6 +18,36 @@ end
 function ns.planRows(role)
     return ns.data.sets[role] or ns.druidSets[role]
 end
+-- All equipment hit values are rating points (10 rating = one percentage point).
+function ns.gearHitRating(gear)
+    local hit=0
+    for _,id in ipairs(gear) do hit=hit+(ns.itemHit[id] or 0) end
+    return hit
+end
+-- Item EP already includes all hit. Remove only the portion exceeding this
+-- equipment goal. This score ranks swaps; it does not model attack outcomes.
+function ns.gearEP(role,gear,target)
+    local base=0
+    for _,id in ipairs(gear) do
+        if id~=0 then
+            local ep=ns.itemEP[role][id]
+            if not ep then return nil end
+            base=base+ep
+        end
+    end
+    if target then
+        local surplus=math.max(0,ns.gearHitRating(gear)-10*target)
+        base=base-surplus*ns.hitWeight[role]
+    end
+    return base
+end
+function ns.replacementGear(class,gear,slot,id)
+    local updated={unpack(gear)}
+    updated[slot]=id
+    local item=ns.customItems[class.token][id]
+    if slot==15 and item and item[3]==4 then updated[16]=0 end
+    return updated
+end
 local function better(a,b,mode)
     if not b then return true end
     if a.short~=b.short then return a.short<b.short end
@@ -46,7 +76,7 @@ local function healing(role,row)
     if not healCache[row] then
         local heal,cast,cost,mana,mp5
         if role=="restoration" then
-            heal,cast,cost,mana,mp5=row.heal,row.heal/row.perf,361,row.stats[11],row.stats[10]
+            heal,cast,cost,mana,mp5=row.heal,row.cast or row.heal/row.perf,361,row.stats[11],row.stats[10]
         else
             local b=row.bench
             heal,cast,cost,mana,mp5=b.heal,b.cast,755,b.mana,b.mp5
@@ -57,6 +87,7 @@ local function healing(role,row)
     return healCache[row]
 end
 function ns.referenceRank(role)
+    if ns.data.referenceRanks then return ns.data.referenceRanks[role] end
     if role=="balance" then return 2 elseif role=="cat" then return 1 end
     local build=ns.data.builds[role]
     if build and role~="restoration" then
@@ -72,7 +103,8 @@ local function roleScore(role,row,rank)
     end
     if role=="restoration" or role=="druidHeal" then return healing(role,row).hps end
     if role=="bear" then return row.bench.tmi end
-    return row.bench and row.bench.dps or row.perf
+    if row.bench then return row.bench.dps end
+    return row.dps or row.perf
 end
 function ns.plan(class,role,p,picker,preview)
     local left,right
@@ -81,8 +113,7 @@ function ns.plan(class,role,p,picker,preview)
     for _,row in ipairs(ns.planRows(role)) do
         local score=roleScore(role,row,p.rank)
         if score and (not p.pinSlot or row.gear[p.pinSlot]==p.pin) and matches(row.gear,p.pin) and not (p.noRep and row.rep) and not (p.noTier and row.tier) then
-            local hit,other=0,0
-            for _,id in ipairs(row.gear) do hit=hit+(ns.itemHit[id] or 0) end
+            local hit,other=ns.gearHitRating(row.gear),0
             for _,slot in ipairs(armorSlots) do
                 if ns.data.items[row.gear[slot]][3]~=class.armor then other=other+1 end
             end
@@ -189,7 +220,7 @@ end
 
 -- Only report a swap measurement when the whole resulting set was benchmarked.
 local measured={}
-function ns.swapDelta(role,from,slot,to,rank)
+function ns.swapDelta(role,from,slot,to,rank,class)
     if not from or not to or not ns.planRows(role) then return end
     local key=role..tostring(rank)
     if not measured[key] then
@@ -197,10 +228,10 @@ function ns.swapDelta(role,from,slot,to,rank)
         for _,r in ipairs(ns.planRows(role)) do map[table.concat(r.gear,",")]=roleScore(role,r,rank) end
         measured[key]=map
     end
-    local gear={unpack(from.gear)}
-    gear[slot]=to
+    local gear=ns.replacementGear(class or ns.classes[ns.druidSets[role] and 2 or 1],from.gear,slot,to)
     local score=measured[key][table.concat(gear,",")]
-    if score then return score-roleScore(role,from,rank) end
+    local previous=measured[key][table.concat(from.gear,",")]
+    if score and previous then return score-previous end
 end
 
 local slotTypes={1,2,3,4,5,6,7,8,9,10,11,11,12,12,13,13,14}

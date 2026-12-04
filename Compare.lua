@@ -69,6 +69,8 @@ function ns.itemName(id)
     return item[1]
 end
 function ns.difference(mail,mixed)
-    if not (mail and mixed) or mixed.perf<=0 then return nil end
-    return mail.perf-mixed.perf,100*(mail.perf/mixed.perf-1)
+    if not (mail and mixed) then return nil end
+    local left,right=mail.dps or mail.perf,mixed.dps or mixed.perf
+    if not left or not right or right<=0 then return nil end
+    return left-right,100*(left/right-1)
 end

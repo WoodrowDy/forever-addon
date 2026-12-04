@@ -123,9 +123,23 @@ assert(BiSFitPlanner.criteria:find("이전 측정 조건",1,true))
 d.measurementProfile="self-buffs-v1"
 plannerClick("조회")
 assert(BiSFitPlanner.criteria:find("장비 + 자체 버프",1,true))
+assert(BiSFitPlanner.criteria:find("51점 미검증",1,true))
+d.measurementProfile="self-buffs-v2"
+local savedRanks,savedBuilds=d.referenceRanks,d.rankBuilds
+local defaultRank=ns.referenceRank("enhancement")
+local strings={}
+for rank=0,5 do strings[rank+1]="test-rank-"..rank end
+d.referenceRanks={enhancement=defaultRank}
+d.rankBuilds={enhancement=strings}
+plannerClick("조회")
+assert(BiSFitPlanner.criteria:find("51점 검증 빌드",1,true))
+assert(BiSFitPlanner.criteria:find("측정 특성  test-rank-"..defaultRank,1,true))
+d.referenceRanks,d.rankBuilds=savedRanks,savedBuilds
 d.measurementProfile=savedProfile
 plannerClick("드루이드");plannerClick("야성 · 곰")
 assert(BiSFitCharacter.profiles.bear.pins)
+assert(BiSFitPlanner.target:IsShown() and not BiSFitPlanner.bonus:IsShown() and not BiSFitPlanner.mine:IsShown())
+assert(BiSFitPlanner.notice:GetText():find("자연의 테두리 2점 고정",1,true))
 plannerClick("주술사");plannerClick("드루이드")
 assert(BiSFitCharacter.lastRole[2]=="bear")
 SlashCmdList.BISFITPLAN();assert(not BiSFitPlanner:IsShown())
@@ -139,6 +153,8 @@ plannerClick("조화");plannerClick("내 특성 복귀")
 assert(BiSFitPlanner.target.text=="13")
 local boxes={}
 for _,node in ipairs(nodes) do if node.kind=="EditBox" then boxes[#boxes+1]=node end end
+boxes[2]:SetText("3");plannerClick("특성 수동 적용")
+assert(BiSFitPlanner.notice.text=="입력 범위 0–2점")
 boxes[1]:SetText("12");plannerClick("조회")
 assert(BiSFitCharacter.profiles.balance.target==12)
 boxes[1]:SetText("-1");plannerClick("조회")
@@ -191,7 +207,8 @@ plannerClick("커스텀 · 전체 EP 순위")
 local picked
 for _,entry in ipairs(nodes) do
     if rawget(entry,"id") and entry:IsShown() and entry.id~=before then
-        assert(entry:GetText():find("교체 후 적중",1,true) and entry:GetText():find("ΔDPS",1,true))
+        assert(entry:GetText():find("교체 후 적중",1,true) and entry:GetText():find("ΔDPS",1,true)
+            and entry:GetText():find("ΔEP",1,true))
         picked=entry.id
         entry.hooks.OnClick(entry)
         break
@@ -201,6 +218,19 @@ assert(picked and gearButton.item==picked and rightButton.item==opposite)
 plannerClick("추천 세트로 초기화")
 assert(gearButton.item==before and rightButton.item==opposite)
 print("OK: custom EP selection, independent column, reset")
+-- 18 hit rating goes from 7.0 to 8.8% equipment hit; only 8 rating contributes
+-- to the chosen 7.8% goal. A spell hit goal can value all 18 rating on the same kit.
+ns.itemEP.example={[1]=140,[2]=36,[3]=10,[4]=14}
+local oldHit,oldWeight=ns.itemHit,ns.hitWeight.example
+ns.itemHit={[1]=70,[2]=18}
+ns.hitWeight.example=2
+local current={1,0}
+local equipped={1,2}
+assert(ns.gearEP("example",equipped,7.8)-ns.gearEP("example",current,7.8)==16)
+assert(ns.gearEP("example",equipped,17)-ns.gearEP("example",current,17)==36)
+assert(ns.gearEP("example",current,7.8)-ns.gearEP("example",equipped,7.8)==-16)
+ns.itemEP.example=nil
+ns.itemHit,ns.hitWeight.example=oldHit,oldWeight
 local h,m=ns.healingBudget(100,2,50,100,0)
 assert(h==200/180 and m==0)
 local more,ending=ns.healingBudget(100,2,50,100,5)
@@ -269,6 +299,23 @@ local _,high=ns.plan(ns.classes[1],"enhancement",{target=0,rank=5})
 assert(low.row==b and low.score==40 and high.row==a and high.score==50)
 ns.data.sets.enhancement=oldRows
 print("OK: localized 0/5 talent detection, missing rank and rank-specific winners")
+
+-- Current DPS fields take precedence over old search scores; legacy rows keep
+-- their original layout. Druid EP must never be read as measured DPS.
+a.ranks,b.ranks=nil,nil
+a.dps,a.perf=41,3
+b.dps,b.perf=40,9
+ns.data.sets.enhancement={a,b}
+local _,winner=ns.plan(ns.classes[1],"enhancement",{target=0})
+assert(winner.row==a and winner.score==41)
+assert(ns.difference(a,b)==1)
+ns.data.sets.enhancement=oldRows
+local catRows=ns.druidSets.cat
+local catRow={gear=catRows[1].gear,ep=600,bench={dps=42,se=1}}
+ns.druidSets.cat={catRow}
+local _,feral=ns.plan(ns.classes[2],"cat",{target=0})
+assert(feral.score==42)
+ns.druidSets.cat=catRows
 
 for _,role in ipairs({"enhancement","elemental","balance","cat"}) do
     local class=(role=="enhancement" or role=="elemental") and ns.classes[1] or ns.classes[2]

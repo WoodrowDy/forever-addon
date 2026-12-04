@@ -1,11 +1,13 @@
 // Node 24+, no npm packages. Run after building the WoWSims measurement helper.
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { BASE_PARTS, basePlan, readBaseParts, writeBasePart, type MeasuredRow } from "./base_shards.ts";
 import { catalog, armorSlots, validateGear } from "./catalog.ts";
-import { search, specs, type Spec } from "./search.ts";
+import { itemEP, search, specs, type Spec } from "./search.ts";
 const [checkout, helper, suppliedRevision] = process.argv.slice(2);
 if (!checkout || !helper)
   throw Error("Usage: node dev/refresh.ts WOWSIMS_CHECKOUT MEASURE [REVISION]");
@@ -17,16 +19,12 @@ const revision =
   execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], {
     encoding: "utf8",
   }).trim();
-if (!/^[a-f0-9]{40}$/.test(revision))
-  throw Error("A complete source revision is required");
+const {upstreamRevision, measurementProfile, iterations, builds, referenceRanks, rankBuilds, profiles} =
+  JSON.parse(execFileSync("python3", [path.join(root, "dev/self_buffs.py"), checkout], {encoding: "utf8"}));
+if (revision !== upstreamRevision)
+  throw Error(`Measurement profile ${measurementProfile} requires WoWSims ${upstreamRevision}, received ${revision}`);
 const items = catalog(json("assets/database/db.json"));
 const byId = new Map(items.map((i) => [i.id, i]));
-const {measurementProfile, iterations, profiles} = JSON.parse(execFileSync("python3", [
-  path.join(root, "dev/self_buffs.py"), checkout,
-], {encoding: "utf8"}));
-const builds = Object.fromEntries(specs.map((spec) =>
-  [spec, profiles[spec].raid.parties[0].players[0].talentsString]
-));
 // Reuse the exact search profile for independent confirmation of close finalists.
 if (process.argv[5] === "--confirm") {
   const results = [];
@@ -51,7 +49,7 @@ if (process.argv[5] === "--rank-shard") {
       const rank = Number(process.argv[6]);
       const batches = await Promise.all(Array.from({length: Math.ceil(slice.length/16)}, (_, i) =>
         shard(slice.slice(i*16,i*16+16), i, rank, scratchDir)));
-      for (const {entry} of batches.flat()) console.log(JSON.stringify([entry.perf,entry.se]));
+      for (const {entry} of batches.flat()) console.log(JSON.stringify([entry.dps,entry.se]));
     }
   } finally { fs.rmSync(scratchDir,{recursive:true,force:true}); }
   process.exit(0);
@@ -73,6 +71,8 @@ const bundle: any = {
   revision,
   iterations,
   builds,
+  referenceRanks,
+  rankBuilds,
   catalogSize: items.length,
   items: {},
   sets: { enhancement: [], elemental: [], restoration: [] },
@@ -102,10 +102,9 @@ async function shard(rows: typeof records, n: number, rank?: number, directory =
     validateGear(gear, byId);
     const req = structuredClone(profiles[spec]);
     if (rank !== undefined) {
-      const trees = builds[spec].split("-");
-      const resto = (trees[2] ?? "").padEnd(2, "0");
-      trees[2] = resto[0] + rank + resto.slice(2);
-      req.raid.parties[0].players[0].talentsString = trees.join("-");
+      const talents = rankBuilds[spec]?.[rank];
+      if (!talents) throw Error(`Invalid hit rank ${rank} for ${spec}`);
+      req.raid.parties[0].players[0].talentsString = talents;
     }
     req.raid.parties[0].players[0].equipment = {
       items: gear.map((id) => (id ? { id } : {})),
@@ -146,7 +145,8 @@ async function shard(rows: typeof records, n: number, rank?: number, directory =
     const bonuses: string[] = [...(m.sets ?? [])];
     if (loot.filter((i) => i.set === 1).length >= 2)
       bonuses.unshift("검투사 2 · 받는 공포 적중 −8%");
-    const hps = heal / Math.max(1, 1.5 / (1 + p[22] / 100));
+    const cast = Math.max(1, 1.5 / (1 + p[22] / 100));
+    const hps = heal / cast;
     const stats = [
       s[27],
       s[0],
@@ -175,6 +175,8 @@ async function shard(rows: typeof records, n: number, rank?: number, directory =
         mail: armorSlots.every((i) => byId.get(gear[i])?.armor === 3),
         rep: loot.some((i) => i.rep),
         tier: loot.some((i) => i.set === 1679),
+        // perf remains the shaman search score for compatibility with older consumers.
+        ...(spec === "restoration" ? {cast} : {dps: r2(m.mean)}),
         perf: r2(spec === "restoration" ? hps : m.mean),
         se: r2(spec === "restoration" ? 0 : m.sd / Math.sqrt(m.iterations)),
         heal: r2(spec === "restoration" ? heal : 0),
@@ -184,20 +186,42 @@ async function shard(rows: typeof records, n: number, rank?: number, directory =
     };
   });
 }
-try {
-  async function evaluate(list: typeof records) {
-    if (!list.length) return;
-    const shards = Math.min(6, os.availableParallelism(), list.length);
-    for (let start = 0; start < list.length; start += 32 * shards) {
-      const slice = list.slice(start, start + 32 * shards);
-      const batches = await Promise.all(Array.from(
-        {length: Math.ceil(slice.length / 32)},
-        (_, n) => shard(slice.slice(n * 32, (n + 1) * 32), n),
-      ));
-      for (const {spec, entry} of batches.flat()) bundle.sets[spec].push(entry);
-    }
+const addRow = ({spec, entry}: MeasuredRow) => { bundle.sets[spec].push(entry); };
+
+async function evaluate(list: typeof records, collect = addRow) {
+  if (!list.length) return;
+  const shards = Math.min(6, os.availableParallelism(), list.length);
+  for (let start = 0; start < list.length; start += 32 * shards) {
+    const slice = list.slice(start, start + 32 * shards);
+    const batches = await Promise.all(Array.from(
+      {length: Math.ceil(slice.length / 32)},
+      (_, n) => shard(slice.slice(n * 32, (n + 1) * 32), n),
+    ));
+    for (const measured of batches.flat()) collect(measured);
   }
-  await evaluate(records);
+}
+
+async function refresh() {
+  const mode = process.argv[5];
+  if (mode === "--base-shard" || mode === "--assemble-base") {
+    const binary = createHash("sha256").update(fs.readFileSync(path.resolve(helper))).digest("hex");
+    const plan = basePlan(records, JSON.stringify({revision, measurementProfile, iterations, profiles, binary,
+      referenceRanks, format: 1}));
+    const filename = (part: number) => `shaman-base-${part}.json`;
+    if (mode === "--base-shard") {
+      const part = Number(process.argv[6]);
+      if (!Number.isInteger(part) || part < 0 || part >= BASE_PARTS) throw Error("Invalid baseline shard");
+      const measurements: MeasuredRow[] = [];
+      await evaluate(plan.parts[part].map(index => records[index]), row => { measurements.push(row); });
+      writeBasePart(filename(part), plan, part, measurements);
+      console.log(`Measured shaman baseline shard ${part + 1}/${BASE_PARTS}: ${measurements.length} sets`);
+      return;
+    }
+    for (const row of readBaseParts(plan, records, filename)) addRow(row);
+  } else {
+    if (mode !== undefined) throw Error("Unknown refresh mode: " + mode);
+    await evaluate(records);
+  }
   // Recombine the strongest measured complete sets, preserving legal weapon and ring pairs.
   const followups: typeof records = [];
   const blocks = Array.from({ length: 10 }, (_, i) => [i]).concat([
@@ -269,35 +293,18 @@ try {
   await evaluate(references);
   records.push(...references);
   for (const spec of ["enhancement", "elemental"] as const) {
-    const known = new Set(records.filter(row => row.spec === spec).map(row => row.gear.join()));
-    const tierStart = spec === "enhancement" ? 227017 : 227001;
-    for (const target of spec === "enhancement" ? [80] : [120, 170]) {
-      for (let pass = 0; pass < 2; pass++) {
-        const additions: typeof records = [];
-        const capped = bundle.sets[spec].filter((row: any) =>
-          row.gear.reduce((hit: number, id: number) => hit + (byId.get(id)?.rating[17] ?? 0), 0) >= target
-        ).sort((a: any, b: any) => b.perf - a.perf);
-        for (const mail of [true, false]) {
-          const leader = capped.find((row: any) => row.mail === mail);
-          if (!leader) continue;
-          for (const slot of armorSlots) {
-            for (const item of items) {
-              if (item.type !== slot + 1 || (item.set === 1679 && (item.id < tierStart || item.id >= tierStart + 8))) continue;
-              const gear = leader.gear.slice();
-              gear[slot] = item.id;
-              const key = gear.join();
-              if (known.has(key)) continue;
-              if (gear.some((id: number, index: number) => index !== slot &&
-                  ((item.unique && id === item.id) || (item.category && byId.get(id)?.category === item.category)))) continue;
-              known.add(key);
-              additions.push({spec, gear});
-            }
-          }
-        }
-        await evaluate(additions);
-        records.push(...additions);
-      }
-    }
+    const measured = bundle.sets[spec].map((row: any) => [row.gear, row.dps]);
+    const pool = items.map(item => ({
+      id: item.id, armor: item.armor, type: item.type, set: item.set, unique: item.unique,
+      category: item.category, ep: itemEP(item, spec), hit: item.rating[17] ?? 0,
+    }));
+    const gears: number[][] = JSON.parse(execFileSync("python3", [path.join(root, "dev/finalists.py")], {
+      input: JSON.stringify({role: spec, measured, items: pool}), encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    }));
+    const additions = gears.map(gear => ({spec, gear}));
+    await evaluate(additions);
+    records.push(...additions);
   }
   for (const spec of specs) {
     bundle.sets[spec].sort(
@@ -334,6 +341,10 @@ try {
     used.size,
     "items in compared sets.",
   );
+}
+
+try {
+  await refresh();
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }

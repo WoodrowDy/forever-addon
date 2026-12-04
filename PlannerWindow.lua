@@ -31,33 +31,51 @@ local displayed={}
 local function customKey(side,p)
     return table.concat({side,p.noRep and 1 or 0,p.noTier and 1 or 0,p.pinSlot or 0,p.pin or 0},"/")
 end
-local function replacementGear(gear,slot,id)
-    local updated={unpack(gear)}
-    updated[slot]=id
-    local item=ns.customItems[ns.classes[classIndex].token][id]
-    if slot==15 and item and item[3]==4 then updated[16]=0 end
-    return updated
-end
 local function openPicker(slot,side,custom)
     local options={slot=slot,side=side,ids={}}
     ns.plan(ns.classes[classIndex],role,sideQuery(side),options)
     local ids={}
     for id in pairs(options.ids) do ids[#ids+1]=id end
-    table.sort(ids,function(a,b)
-        local x,y=ns.itemEP[role][a],ns.itemEP[role][b]
-        if x==y then return a<b end
-        return x>y
-    end)
     local c=ns.classes[classIndex]
     local p=sideQuery(side)
     local key=customKey(side,p)
     settings.custom=settings.custom or {}
-    local gear=settings.custom[key] or displayed[side]
-    if custom and gear then ids=ns.customOptions(c,role,p,side==1,gear,slot) end
+    local gear=displayed[side]
+    local deltas,spellDeltas,direct={},{},{}
+    if gear then
+        local legal=ns.customOptions(c,role,p,side==1,gear,slot)
+        for _,id in ipairs(legal) do direct[id]=true end
+        if custom then ids=legal end
+        local baseEP=ns.gearEP(role,gear,p.target)
+        -- Enhancement can still benefit from spell hit after meeting the melee goal.
+        local spellGoal=role=="enhancement" and
+            ns.roles.elemental[2]-(activeRank or ns.referenceRank(role))*c.talent.step
+        local spellBase=spellGoal and ns.gearEP(role,gear,spellGoal)
+        for _,id in ipairs(ids) do
+            if direct[id] then
+                local updated=ns.replacementGear(c,gear,slot,id)
+                local ep=ns.gearEP(role,updated,p.target)
+                if ep and baseEP then
+                    deltas[id]=math.floor((ep-baseEP)*10000+0.5)/10000
+                end
+                if spellBase then
+                    local spellEP=ns.gearEP(role,updated,spellGoal)
+                    if spellEP then spellDeltas[id]=spellEP-spellBase end
+                end
+            end
+        end
+    end
+    local function orderScore(id) return deltas[id] or ns.itemEP[role][id] end
+    table.sort(ids,function(a,b)
+        if direct[a]~=direct[b] then return direct[a]==true end
+        local x,y=orderScore(a),orderScore(b)
+        if x==y then return a<b end
+        return x>y
+    end)
     local ranks={}
     local previousEP,rank
     for index,id in ipairs(ids) do
-        local ep=ns.itemEP[role][id]
+        local ep=orderScore(id)
         if ep~=previousEP then rank=index end
         ranks[id]=rank
         previousEP=ep
@@ -82,7 +100,7 @@ local function openPicker(slot,side,custom)
         for i=1,10 do
             local b=button(picker,12,36+(i-1)*27,696,"",function(self)
                 if picker.custom then
-                    settings.custom[picker.key]=replacementGear(picker.gear,picker.slot,self.id)
+                    settings.custom[picker.key]=ns.replacementGear(ns.classes[classIndex],picker.gear,picker.slot,self.id)
                     preview=nil
                     redraw()
                     openPicker(picker.slot,picker.side,true)
@@ -93,7 +111,12 @@ local function openPicker(slot,side,custom)
             end)
             b:SetScript("OnEnter",function(self)
                 GameTooltip:SetOwner(self,"ANCHOR_RIGHT");GameTooltip:SetHyperlink("item:"..self.id)
-                GameTooltip:AddLine(ns.data.items[self.id][2],1,.8,.5,true);GameTooltip:Show()
+                GameTooltip:AddLine(ns.data.items[self.id][2],1,.8,.5,true)
+                GameTooltip:AddLine(string.format("아이템 기본 EP %.2f",ns.itemEP[role][self.id]),.6,1,.8)
+                if picker.spellDeltas[self.id] then
+                    GameTooltip:AddLine(string.format("주문 적중 목표 기준 교체 ΔEP %+.2f",picker.spellDeltas[self.id]),.6,1,.8,true)
+                end
+                GameTooltip:Show()
             end)
             b:SetScript("OnLeave",function() GameTooltip:Hide() end)
             picker.entries[i]=b
@@ -101,18 +124,21 @@ local function openPicker(slot,side,custom)
         function picker:render()
             local pages=math.max(1,math.ceil(#self.ids/10))
             self.page=math.max(1,math.min(self.page,pages))
-            self.title:SetText((self.slot==17 and "성물" or ns.slotNames[self.slot]).." · 부위 EP 순위 · "..#self.ids.."개 · "..self.page.."/"..pages)
+            self.title:SetText((self.slot==17 and "성물" or ns.slotNames[self.slot])..
+                (self.gear and " · 현재 장비 기준 교체 ΔEP 순위 · " or " · 아이템 기본 EP 순위 · ")..#self.ids.."개 · "..self.page.."/"..pages)
             for i,b in ipairs(self.entries) do
                 b.id=self.ids[(self.page-1)*10+i]
                 if b.id then
-                    local label=string.format("%d위  |  %.2f EP  |  %s",self.ranks[b.id],ns.itemEP[role][b.id],ns.slotItemName(self.slot,b.id))
-                    if self.gear then
-                        local updated=replacementGear(self.gear,self.slot,b.id)
-                        local hit=0
-                        for _,id in ipairs(updated) do hit=hit+(ns.itemHit[id] or 0) end
+                    local rating=self.deltas[b.id] and string.format("ΔEP %+.2f",self.deltas[b.id]) or string.format("기본 EP %.2f",ns.itemEP[role][b.id])
+                    local label=string.format("%d위  |  %s  |  %s",self.ranks[b.id],rating,ns.slotItemName(self.slot,b.id))
+                    if self.gear and self.direct[b.id] then
+                        local updated=ns.replacementGear(ns.classes[classIndex],self.gear,self.slot,b.id)
+                        local hit=ns.gearHitRating(updated)
                         local after=ns.customScore(role,updated,activeRank)
                         local delta=self.baseScore and after and string.format("%+.2f",after-self.baseScore) or "미측정"
                         label=label..string.format("  |  교체 후 적중 %.1f%%  |  Δ%s %s",hit/10,self.unit,delta)
+                    elseif self.gear then
+                        label=ns.slotItemName(self.slot,b.id).."  |  다른 부위도 바꿔야 착용 가능"
                     end
                     b:SetText(label)
                     b:Show()
@@ -126,22 +152,22 @@ local function openPicker(slot,side,custom)
     picker.key,picker.gear=key,gear
     picker.toggle:SetText(picker.custom and "측정 후보로 돌아가기" or "커스텀 · 전체 EP 순위")
     if gear then picker.toggle:Enable() else picker.toggle:Disable() end
-    picker.summary:SetText("")
+    local epHint=role=="enhancement" and "고술 목록은 근접 적중 목표 기준 · 주문 목표 기준 ΔEP는 아이템에 마우스를 올려 확인" or ""
+    picker.summary:SetText(epHint)
     for _,b in ipairs({picker.prevSlot,picker.nextSlot,picker.reset}) do
         if picker.custom then b:Show() else b:Hide() end
     end
     if picker.custom then
-        local hit=0
-        for _,id in ipairs(gear) do hit=hit+(ns.itemHit[id] or 0) end
+        local hit=ns.gearHitRating(gear)
         local score=ns.customScore(role,gear,activeRank)
         local unit=role=="bear" and "TMI" or (role=="restoration" or role=="druidHeal") and "HPS" or "DPS"
         picker.summary:SetText(string.format("커스텀 · %s · 장비 적중 %.1f%% · %s\n현재 부위 · %s",
             side==1 and c.material.."만" or "혼합",hit/10,score and string.format("%.1f %s",score,unit) or unit.." 미측정",
-            gear[slot]>0 and ns.slotItemName(slot,gear[slot]) or "비어 있음"))
+            gear[slot]>0 and ns.slotItemName(slot,gear[slot]) or "비어 있음")..(epHint~="" and "\n"..epHint or ""))
     end
     picker.baseScore=gear and ns.customScore(role,gear,activeRank)
     picker.unit=role=="bear" and "TMI" or (role=="restoration" or role=="druidHeal") and "HPS" or "DPS"
-    picker.ranks=ranks
+    picker.ranks,picker.deltas,picker.spellDeltas,picker.direct=ranks,deltas,spellDeltas,direct
     picker.slot,picker.side,picker.ids,picker.page=slot,side,ids,1
     picker:render();picker:Show()
 end
@@ -171,9 +197,14 @@ local function selectRole(key)
         settings.noRep=db.noRep==true;settings.noTier=db.noTier==true
     end
     local class=ns.classes[classIndex]
-    local rank=ns.currentTalentRank(class)
+    local selectable=ns.referenceRank(role)~=nil
+    local rank=selectable and ns.currentTalentRank(class)
     activeRank=settings.rank or rank
     rankSource=settings.rank and "수동" or (rank and "내 특성 자동" or "특성 조회 불가 · 직접 입력")
+    if not selectable then
+        activeRank=nil
+        rankSource=role=="bear" and "자연의 테두리 2점 고정" or ""
+    end
     local cap=ns.roles[role][2]
     defaultTarget=role=="bear" and 0 or (cap and cap-(activeRank or ns.referenceRank(role) or 0)*class.talent.step)
     frame.bonus:SetText(activeRank and tostring(activeRank) or "")
@@ -195,7 +226,8 @@ local function submit(useBonus)
     local box=useBonus and frame.bonus or frame.target
     local n=tonumber(box:GetText())
     if not n or n<0 or n>(useBonus and ns.classes[classIndex].talent.max or 100) then
-        frame.notice:SetText("입력 범위 0–"..(useBonus and ns.classes[classIndex].talent.max or 100).."%");return
+        local range=useBonus and (ns.classes[classIndex].talent.max.."점") or "100%"
+        frame.notice:SetText("입력 범위 0–"..range);return
     end
     if useBonus and n~=math.floor(n) then frame.notice:SetText("특성 포인트는 정수로 입력하세요.");return end
     if useBonus then
@@ -317,8 +349,11 @@ end
 redraw=function()
     local c=ns.classes[classIndex]
     local limit=ns.roles[role][2]
-    for _,widget in ipairs({frame.target,frame.apply,frame.goalLabel,frame.bonusLabel,frame.bonus,frame.useBonus,frame.mine}) do
+    for _,widget in ipairs({frame.target,frame.apply,frame.goalLabel}) do
         if limit then widget:Show() else widget:Hide() end
+    end
+    for _,widget in ipairs({frame.bonusLabel,frame.bonus,frame.useBonus,frame.mine}) do
+        if ns.referenceRank(role)~=nil then widget:Show() else widget:Hide() end
     end
     frame.goalLabel:SetText("장비 "..(ns.roles[role][3] or "").." 적중 (%)")
     local mode=c.material.."만"
@@ -341,12 +376,15 @@ redraw=function()
     local left,unused,leftCount=ns.plan(c,role,query,nil,preview)
     local _,right,_,rightCount=ns.plan(c,role,sideQuery(2),nil,preview)
     local function visibleSet(side,recommended)
-        local gear=settings.custom and settings.custom[customKey(side,sideQuery(side))]
+        local key=customKey(side,sideQuery(side))
+        local gear=settings.custom and settings.custom[key]
         if not gear or (preview and preview.side==side) then return recommended end
+        -- A new item database can retire a previously saved custom item.
+        for _,id in ipairs(gear) do
+            if id~=0 and (not ns.data.items[id] or not ns.itemEP[role][id]) then return recommended end
+        end
         local score,row=ns.customScore(role,gear,activeRank)
-        local hit=0
-        for _,id in ipairs(gear) do hit=hit+(ns.itemHit[id] or 0) end
-        hit=hit/10
+        local hit=ns.gearHitRating(gear)/10
         return {row=row or {gear=gear},score=score,hit=hit,other=0,
             short=math.max(0,(query.target or 0)-hit),custom=true}
     end
@@ -385,7 +423,7 @@ redraw=function()
             if side==1 then opposite=right end
             local differs = r and opposite and id ~= opposite.row.gear[slot]
             if side==1 and differs then changed[#changed+1]=slot==17 and "성물" or ns.slotNames[slot] end
-            b.delta=opposite and opposite.score and ns.swapDelta(role,opposite and opposite.row,slot,id,activeRank)
+            b.delta=opposite and opposite.score and ns.swapDelta(role,opposite.row,slot,id,activeRank,c)
             b.unmeasured=opposite and id and b.delta==nil
             b.unit=unit
             if id and id>0 then
@@ -444,17 +482,25 @@ redraw=function()
         frame.statRows[index][3]:SetText(left and right and string.format("%+.0f",totals[1]-totals[2]) or "—")
     end
     local criteria
-    if classIndex==1 then
-        criteria=role=="restoration" and "하급 치유의 물결 6단계 · 180초 고정 MP5 모델" or
-            ("63레벨 우두머리 · 평균 5분(4~6분) · 조합당 "..ns.data.iterations.."회")
-        criteria=criteria.."\n참조 특성  "..ns.data.builds[role]
-        for i,r in ipairs({left or false,right or false}) do
-            if r then criteria=criteria.."\n"..(i==1 and mode or "혼합").." 세트 효과  "..table.concat(r.row.bonuses or {},", ") end
-        end
+    if unit=="DPS" then
+        criteria="63레벨 단일 우두머리 · 평균 5분(4~6분) × "..ns.data.iterations.."회 평균 DPS"
+    elseif role=="bear" then
+        criteria="자연의 테두리 2점 고정 · 63레벨 우두머리\n180초 × "..ns.druidIterations.bear.."회 · 6초 TMI 낮은 순, 동점이면 받는 DPS"
     else
-        criteria=role=="druidHeal" and "치유의 손길 10단계 · 180초 고정 MP5 모델 · 초과치유 제외" or
-            role=="bear" and "63레벨 우두머리 · 180초 × "..ns.druidIterations.bear.."회 · 6초 TMI 낮은 순, 동점이면 받는 DPS" or
-            "WoWSims · 63레벨 단일 우두머리 · 평균 5분(4~6분) × "..ns.druidIterations.dps.."회 평균 DPS"
+        local spell=role=="druidHeal" and "무특성 치유의 손길 10단계" or "복원 특성 하급 치유의 물결 6단계"
+        criteria=spell.." · 180초 단일 주문 지속 HPS\n고정 MP5 · 초과치유·지속치유 제외"
+    end
+    local builds=ns.data.rankBuilds and ns.data.rankBuilds[role]
+    local build=builds and builds[(activeRank or ref)+1]
+    if build then
+        criteria=criteria.."\n측정 특성  "..build
+    elseif ns.data.builds[role] and ns.data.builds[role]~="" then
+        criteria=criteria.."\n기준 특성  "..ns.data.builds[role]
+    end
+    for i,r in ipairs({left or false,right or false}) do
+        if r and r.row.bonuses and #r.row.bonuses>0 then
+            criteria=criteria.."\n"..(i==1 and mode or "혼합").." 세트 효과  "..table.concat(r.row.bonuses,", ")
+        end
     end
     if unit=="DPS" then
         for side=1,2 do
@@ -491,8 +537,15 @@ redraw=function()
         end
     end
     if #changed>0 then criteria=criteria.."\n교체 부위 · "..table.concat(changed,", ") end
-    local profile=ns.data.measurementProfile=="self-buffs-v1" and "장비 + 자체 버프" or "이전 측정 조건"
-    frame.criteria=criteria..confirmation.."\n"..profile.." · 등록 후보 내 비교 · 데이터 "..ns.data.date
+    local profile
+    if ns.data.measurementProfile=="self-buffs-v2" then
+        profile="장비 + 자체 버프"..(unit=="DPS" and " · 51점 검증 빌드" or "")
+    elseif ns.data.measurementProfile=="self-buffs-v1" then
+        profile="이전 측정 조건 · 장비 + 자체 버프 · 적중별 51점 미검증"
+    else
+        profile="이전 측정 조건 · 적중별 51점 미검증"
+    end
+    frame.criteria=profile.."\n"..criteria..confirmation.."\n등록 후보 내 비교 · 데이터 "..ns.data.date
     frame.conditions:SetText(frame.criteria)
     frame.summary:SetText((delta:gsub("^ · ","")))
     frame.footer:SetText(string.format("현재 조건의 측정 후보 · %s %d조합 / 혼합 %d조합 · 좌클릭 교체 · 우클릭 해당 열 고정/해제",mode,leftCount,rightCount))
