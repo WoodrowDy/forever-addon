@@ -31,6 +31,13 @@ local displayed={}
 local function customKey(side,p)
     return table.concat({side,p.noRep and 1 or 0,p.noTier and 1 or 0,p.pinSlot or 0,p.pin or 0},"/")
 end
+local function replacementGear(gear,slot,id)
+    local updated={unpack(gear)}
+    updated[slot]=id
+    local item=ns.customItems[ns.classes[classIndex].token][id]
+    if slot==15 and item and item[3]==4 then updated[16]=0 end
+    return updated
+end
 local function openPicker(slot,side,custom)
     local options={slot=slot,side=side,ids={}}
     ns.plan(ns.classes[classIndex],role,sideQuery(side),options)
@@ -57,11 +64,11 @@ local function openPicker(slot,side,custom)
     end
     if not picker then
         picker=CreateFrame("Frame",nil,frame)
-        picker:SetSize(410,422);picker:SetPoint("CENTER");picker:EnableMouse(true)
+        picker:SetSize(720,422);picker:SetPoint("CENTER");picker:EnableMouse(true)
         picker:SetFrameLevel(frame:GetFrameLevel()+10)
         local bg=picker:CreateTexture(nil,"BACKGROUND");bg:SetAllPoints();bg:SetColorTexture(.05,.06,.08,1)
         picker.title=text(picker,12,10)
-        button(picker,354,4,46,"닫기",function() picker:Hide() end)
+        button(picker,664,4,46,"닫기",function() picker:Hide() end)
         picker.summary=text(picker,12,342)
         picker.toggle=button(picker,110,310,188,"",function() openPicker(picker.slot,picker.side,not picker.custom) end)
         picker.prevSlot=button(picker,12,390,82,"이전 부위",function() openPicker((picker.slot+15)%17+1,picker.side,true) end)
@@ -73,12 +80,9 @@ local function openPicker(slot,side,custom)
         end)
         picker.entries={}
         for i=1,10 do
-            local b=button(picker,12,36+(i-1)*27,386,"",function(self)
+            local b=button(picker,12,36+(i-1)*27,696,"",function(self)
                 if picker.custom then
-                    local updated={unpack(picker.gear)}
-                    updated[picker.slot]=self.id
-                    if picker.slot==15 and ns.customItems[ns.classes[classIndex].token][self.id][3]==4 then updated[16]=0 end
-                    settings.custom[picker.key]=updated
+                    settings.custom[picker.key]=replacementGear(picker.gear,picker.slot,self.id)
                     preview=nil
                     redraw()
                     openPicker(picker.slot,picker.side,true)
@@ -101,7 +105,17 @@ local function openPicker(slot,side,custom)
             for i,b in ipairs(self.entries) do
                 b.id=self.ids[(self.page-1)*10+i]
                 if b.id then
-                    b:SetText(string.format("%d위  |  %.2f EP  |  %s",self.ranks[b.id],ns.itemEP[role][b.id],ns.slotItemName(self.slot,b.id))..(self.custom and string.format("  |  적중 %.1f%%",(ns.itemHit[b.id] or 0)/10) or ""));b:Show()
+                    local label=string.format("%d위  |  %.2f EP  |  %s",self.ranks[b.id],ns.itemEP[role][b.id],ns.slotItemName(self.slot,b.id))
+                    if self.gear then
+                        local updated=replacementGear(self.gear,self.slot,b.id)
+                        local hit=0
+                        for _,id in ipairs(updated) do hit=hit+(ns.itemHit[id] or 0) end
+                        local after=ns.customScore(role,updated,activeRank)
+                        local delta=self.baseScore and after and string.format("%+.2f",after-self.baseScore) or "미측정"
+                        label=label..string.format("  |  교체 후 적중 %.1f%%  |  Δ%s %s",hit/10,self.unit,delta)
+                    end
+                    b:SetText(label)
+                    b:Show()
                 else b:Hide() end
             end
         end
@@ -125,6 +139,8 @@ local function openPicker(slot,side,custom)
             side==1 and c.material.."만" or "혼합",hit/10,score and string.format("%.1f %s",score,unit) or unit.." 미측정",
             gear[slot]>0 and ns.slotItemName(slot,gear[slot]) or "비어 있음"))
     end
+    picker.baseScore=gear and ns.customScore(role,gear,activeRank)
+    picker.unit=role=="bear" and "TMI" or (role=="restoration" or role=="druidHeal") and "HPS" or "DPS"
     picker.ranks=ranks
     picker.slot,picker.side,picker.ids,picker.page=slot,side,ids,1
     picker:render();picker:Show()

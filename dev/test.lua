@@ -183,6 +183,7 @@ plannerClick("커스텀 · 전체 EP 순위")
 local picked
 for _,entry in ipairs(nodes) do
     if rawget(entry,"id") and entry:IsShown() and entry.id~=before then
+        assert(entry:GetText():find("교체 후 적중",1,true) and entry:GetText():find("ΔDPS",1,true))
         picked=entry.id
         entry.hooks.OnClick(entry)
         break

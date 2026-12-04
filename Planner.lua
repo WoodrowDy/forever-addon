@@ -246,9 +246,16 @@ function ns.customOptions(class,role,p,strict,gear,slot)
     return options
 end
 
+local customRows={}
 function ns.customScore(role,gear,rank)
-    local key=table.concat(gear,",")
-    for _,row in ipairs(ns.planRows(role)) do
-        if table.concat(row.gear,",")==key then return roleScore(role,row,rank),row end
+    if not customRows[role] then
+        local rows={}
+        for _,row in ipairs(ns.planRows(role)) do
+            local key=table.concat(row.gear,",")
+            rows[key]=rows[key] or row
+        end
+        customRows[role]=rows
     end
+    local row=customRows[role][table.concat(gear,",")]
+    if row then return roleScore(role,row,rank),row end
 end
