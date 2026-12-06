@@ -10,9 +10,15 @@ function ns.slotItemName(slot,id)
     end
     return ns.itemName(id)
 end
-local function matches(gear, pin)
-    if not pin then return true end
-    for _,id in ipairs(gear) do if id==pin then return true end end
+local function matchesPins(gear,p)
+    if p.pins then
+        for slot,id in pairs(p.pins) do
+            if gear[slot]~=id then return false end
+        end
+    end
+    if not p.pin then return true end
+    if p.pinSlot then return gear[p.pinSlot]==p.pin end
+    for _,id in ipairs(gear) do if id==p.pin then return true end end
     return false
 end
 function ns.planRows(role)
@@ -106,21 +112,30 @@ local function roleScore(role,row,rank)
     if row.bench then return row.bench.dps end
     return row.dps or row.perf
 end
+local function gearTarget(role,p)
+    return ns.roles[role][2] and (p.target or (role=="bear" and 0 or ns.roles[role][2])) or 0
+end
+local function gearResult(class,role,row,score,target)
+    local hit,other=ns.gearHitRating(row.gear)/10,0
+    for _,slot in ipairs(armorSlots) do
+        if ns.data.items[row.gear[slot]][3]~=class.armor then other=other+1 end
+    end
+    local result={row=row,score=score,hit=hit,short=math.max(0,target-hit),other=other}
+    if score then
+        if role=="bear" then result.dtps=row.bench.dtps end
+        if role=="restoration" or role=="druidHeal" then result.healing=healing(role,row) end
+    end
+    return result
+end
 function ns.plan(class,role,p,picker,preview)
     local left,right
     local leftCount,rightCount=0,0
-    local target=ns.roles[role][2] and (p.target or (role=="bear" and 0 or ns.roles[role][2])) or 0
+    local target=gearTarget(role,p)
     for _,row in ipairs(ns.planRows(role)) do
         local score=roleScore(role,row,p.rank)
-        if score and (not p.pinSlot or row.gear[p.pinSlot]==p.pin) and matches(row.gear,p.pin) and not (p.noRep and row.rep) and not (p.noTier and row.tier) then
-            local hit,other=ns.gearHitRating(row.gear),0
-            for _,slot in ipairs(armorSlots) do
-                if ns.data.items[row.gear[slot]][3]~=class.armor then other=other+1 end
-            end
-            local result={row=row,score=score,hit=hit/10,short=math.max(0,target-hit/10),other=other}
-            if role=="bear" then result.dtps=row.bench.dtps end
-            if role=="restoration" or role=="druidHeal" then result.healing=healing(role,row) end
-            local leftOK=other==0 or p.prefer
+        if score and matchesPins(row.gear,p) and not (p.noRep and row.rep) and not (p.noTier and row.tier) then
+            local result=gearResult(class,role,row,score,target)
+            local leftOK=result.other==0 or p.prefer
             if picker and (picker.side==2 or leftOK) then
                 local id=row.gear[picker.slot]
                 if id>0 then picker.ids[id]=true end
@@ -153,7 +168,7 @@ function ns.oneArmorUpgrade(class,role,p,base)
                     changed=i
                 end
             end
-            if changed and changed~=p.pinSlot and matches(row.gear,p.pin) then
+            if changed and matchesPins(row.gear,p) then
                 for _,slot in ipairs(armorSlots) do
                     if changed==slot then
                         local id=row.gear[slot]
@@ -174,13 +189,21 @@ function ns.maxGearHit(role,p,strict)
     local key=table.concat({role,strict and 1 or 0,shaman and p.noRep and 1 or 0,shaman and p.noTier and 1 or 0},"/")
     local caps=ns.hitCaps and ns.hitCaps[key]
     if not caps then return end
-    if not p.pin then return caps.max/10 end
+    local pinnedId,pinnedSlot=p.pin,p.pinSlot
+    for slot,id in pairs(p.pins or {}) do
+        -- HitCaps stores a ceiling for one pinned item at a time.
+        if pinnedId and (id~=pinnedId or (pinnedSlot and slot~=pinnedSlot)) then return end
+        pinnedId,pinnedSlot=id,slot
+    end
+    if not pinnedId then return caps.max/10 end
+    if pinnedSlot then
+        local hit=caps[pinnedSlot] and caps[pinnedSlot][pinnedId]
+        return hit and hit/10
+    end
     local best
     for slot=1,17 do
-        if not p.pinSlot or slot==p.pinSlot then
-            local hit=caps[slot][p.pin]
-            if hit and (not best or hit>best) then best=hit end
-        end
+        local hit=caps[slot][pinnedId]
+        if hit and (not best or hit>best) then best=hit end
     end
     if best then return best/10 end
 end
@@ -240,6 +263,7 @@ local tierStarts={enhancement=227017,elemental=227001,restoration=227009}
 function ns.customOptions(class,role,p,strict,gear,slot)
     local catalog=ns.customItems[class.token]
     local options={}
+    local hasPins=p.pin or (p.pins and next(p.pins))
     for id,item in pairs(catalog) do
         local kind,armor,hand,weapon,category,unique,rep,set=unpack(item)
         local valid=kind==slotTypes[slot] and ns.itemEP[role][id] and ns.data.items[id]
@@ -248,10 +272,8 @@ function ns.customOptions(class,role,p,strict,gear,slot)
         if set==1679 and tierStarts[role] then
             valid=valid and not p.noTier and id>=tierStarts[role] and id<tierStarts[role]+8
         end
-        if p.pinSlot==slot and id~=p.pin then valid=false end
         if slot==15 then
             valid=valid and (hand==1 or hand==2 or hand==4) and weapon~=5 and weapon~=7
-            if hand==4 and p.pinSlot==16 then valid=false end
         elseif slot==16 then
             local main=catalog[gear[15]]
             valid=valid and main and main[3]~=4 and (weapon==5 or (class.token=="SHAMAN" and weapon==7))
@@ -267,7 +289,9 @@ function ns.customOptions(class,role,p,strict,gear,slot)
                 end
             end
         end
-        if valid then options[#options+1]=id end
+        if valid and (not hasPins or matchesPins(ns.replacementGear(class,gear,slot,id),p)) then
+            options[#options+1]=id
+        end
     end
     table.sort(options,function(a,b)
         local x,y=ns.itemEP[role][a],ns.itemEP[role][b]
@@ -289,4 +313,16 @@ function ns.customScore(role,gear,rank)
     end
     local row=customRows[role][table.concat(gear,",")]
     if row then return roleScore(role,row,rank),row end
+end
+
+function ns.customResult(class,role,p,gear)
+    if type(gear)~="table" or #gear~=17 or not matchesPins(gear,p) then return end
+    for slot=1,17 do
+        local id=gear[slot]
+        if not (id==0 and slot==16) and (not ns.data.items[id] or not ns.itemEP[role][id]) then return end
+    end
+    local score,row=ns.customScore(role,gear,p.rank)
+    local result=gearResult(class,role,row or {gear=gear},score,gearTarget(role,p))
+    result.custom=true
+    return result
 end

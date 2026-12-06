@@ -21,7 +21,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y lua5.1
       - name: 애드온 화면과 수록 데이터 검사
-        run: lua5.1 dev/test.lua
+        run: |
+          lua5.1 dev/test.lua
+          lua5.1 dev/test_pin_slots.lua
       - name: 대표 특성 빌드 검사
         run: python3 dev/test_talent_profiles.py
       - name: 자체 버프 조건 검사

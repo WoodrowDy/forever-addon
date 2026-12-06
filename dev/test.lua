@@ -109,6 +109,11 @@ for _,row in ipairs(old) do
     if rating/10>=mixed.hit then assert(other>=preferred.other) end
 end
 assert(ns.planStatus(nil,true)=="조건에 맞는 후보 없음")
+local healLeft,healRight=ns.plan(ns.classes[2],"druidHeal",{})
+BiSFitCharacter={profiles={
+    druidHeal={pins={[1]={slot=3,id=healLeft.row.gear[3]},[2]={slot=2,id=healRight.row.gear[2]}}},
+    cat={pins={[2]={slot=7,id=2147480000}}}, -- item removed from the catalog
+}}
 SlashCmdList.BISFITPLAN();assert(BiSFitPlanner:IsShown())
 local function plannerClick(label)
     for _,b in ipairs(nodes) do
@@ -136,7 +141,21 @@ assert(BiSFitPlanner.criteria:find("51점 검증 빌드",1,true))
 assert(BiSFitPlanner.criteria:find("측정 특성  test-rank-"..defaultRank,1,true))
 d.referenceRanks,d.rankBuilds=savedRanks,savedBuilds
 d.measurementProfile=savedProfile
-plannerClick("드루이드");plannerClick("야성 · 곰")
+plannerClick("드루이드");plannerClick("회복")
+local migrated=BiSFitCharacter.profiles.druidHeal.pins
+assert(migrated[1][3]==healLeft.row.gear[3] and migrated[2][2]==healRight.row.gear[2],
+    "old per-column locks lost during migration")
+plannerClick("야성 · 표범")
+local retiredButton
+for _,node in ipairs(nodes) do
+    if rawget(node,"item")==2147480000 then retiredButton=node;break end
+end
+assert(retiredButton,"the retired item needs a removable placeholder")
+retiredButton.hooks.OnEnter(retiredButton)
+retiredButton.hooks.OnLeave(retiredButton)
+retiredButton.hooks.OnClick(retiredButton,"RightButton")
+assert(not BiSFitCharacter.profiles.cat.pins[2],"could not clear a retired item's saved lock")
+plannerClick("야성 · 곰")
 assert(BiSFitCharacter.profiles.bear.pins)
 assert(BiSFitPlanner.target:IsShown() and not BiSFitPlanner.bonus:IsShown() and not BiSFitPlanner.mine:IsShown())
 assert(BiSFitPlanner.notice:GetText():find("자연의 테두리 2점 고정",1,true))
@@ -164,11 +183,29 @@ assert(boxes[1].text=="12")
 print("OK: detected talent points, manual override, invalid input and saved targets")
 
 assert(SLASH_BISFITPLAN1=="/bis" and SLASH_BISFITPLAN2=="/bisfit" and SLASH_BISFITPLAN3=="/sfit")
-local gearButton
+local gearButtons={}
 for _,node in ipairs(nodes) do
-    if rawget(node,"item") and node.item>0 then gearButton=node;break end
+    if node.kind=="Button" and rawget(node,"icon") and rawget(node,"source") then
+        gearButtons[#gearButtons+1]=node
+    end
 end
-assert(gearButton);gearButton.hooks.OnClick(gearButton,"LeftButton")
+assert(#gearButtons==34)
+local gearButton,rightButton,shoulder=gearButtons[1],gearButtons[2],gearButtons[5]
+local function visibleGear(side)
+    local ids={}
+    for i=side or 1,#gearButtons,side and 2 or 1 do
+        ids[#ids+1]=gearButtons[i].item or "-"
+    end
+    return table.concat(ids,",")
+end
+local recommendedGear=visibleGear()
+local recommendedLeft=visibleGear(1)
+local recommendedRight=visibleGear(2)
+gearButton.hooks.OnClick(gearButton,"RightButton")
+assert(visibleGear()==recommendedGear,"locking a recommended item changed gear")
+plannerClick("왼쪽 고정 해제")
+assert(visibleGear()==recommendedGear,"clearing a recommended item lock changed gear")
+gearButton.hooks.OnClick(gearButton,"LeftButton")
 local choice
 for _,node in ipairs(nodes) do
     if rawget(node,"id") and node.id~=gearButton.item then choice=node;break end
@@ -177,36 +214,65 @@ assert(choice);local selected=choice.id
 local original=gearButton.item
 choice.hooks.OnClick(choice)
 assert(BiSFitPlanner.restore:IsShown())
+assert(visibleGear(2)==recommendedRight and visibleGear(1)==recommendedLeft:gsub("^%d+",tostring(selected)),
+    "selecting a head preview replaced other equipment")
 plannerClick("미리보기 · 추천으로 복귀")
 assert(gearButton.item==original and not BiSFitPlanner.restore:IsShown())
 gearButton.hooks.OnClick(gearButton,"LeftButton");choice.hooks.OnClick(choice)
 assert(gearButton.item==selected and not BiSFitCharacter.profiles.balance.pins[1])
-gearButton.hooks.OnClick(gearButton,"RightButton")
-assert(BiSFitCharacter.profiles.balance.pins[1].id==selected and not BiSFitCharacter.profiles.balance.pins[2])
-local rightButton
-for i,node in ipairs(nodes) do
-    if node==gearButton then
-        for j=i+1,#nodes do
-            if nodes[j].item and nodes[j].item>0 then rightButton=nodes[j];break end
-        end
-        break
-    end
-end
-assert(rightButton)
+local previewGear=visibleGear()
 rightButton.hooks.OnClick(rightButton,"RightButton")
-assert(BiSFitCharacter.profiles.balance.pins[2].id==rightButton.item)
-assert(BiSFitCharacter.profiles.balance.pins[1].id==selected)
-gearButton.hooks.OnClick(gearButton,"RightButton")
-assert(not BiSFitCharacter.profiles.balance.pins[1])
-assert(BiSFitCharacter.profiles.balance.pins[2])
+assert(visibleGear()==previewGear and BiSFitPlanner.restore:IsShown(),"locking the opposite column cleared the preview")
 plannerClick("오른쪽 고정 해제")
-assert(not BiSFitCharacter.profiles.balance.pins[2])
+assert(visibleGear()==previewGear and BiSFitPlanner.restore:IsShown(),"clearing the opposite column cleared the preview")
+gearButton.hooks.OnClick(gearButton,"RightButton")
+local balancePins=BiSFitCharacter.profiles.balance.pins
+assert(balancePins[1][1]==selected and not balancePins[2])
+assert(visibleGear()==previewGear,"locking the preview changed gear")
+rightButton.hooks.OnClick(rightButton,"RightButton")
+shoulder.hooks.OnClick(shoulder,"RightButton")
+assert(balancePins[1][1]==selected and balancePins[1][3]==shoulder.item and balancePins[2][1]==rightButton.item,
+    "second slot or opposite column displaced an existing lock")
+assert(gearButton.title:GetText():find("◆",1,true) and shoulder.title:GetText():find("◆",1,true)
+    and rightButton.title:GetText():find("◆",1,true),"each locked item needs its own marker")
+assert(visibleGear()==previewGear,"adding a second lock changed gear")
+SlashCmdList.BISFITPLAN();SlashCmdList.BISFITPLAN()
+assert(visibleGear()==previewGear and balancePins[1][1]==selected and balancePins[1][3]==shoulder.item,
+    "reopening the planner lost the locked loadout")
+gearButton.hooks.OnClick(gearButton,"RightButton")
+assert(not balancePins[1][1] and balancePins[1][3]==shoulder.item and balancePins[2][1]==rightButton.item)
+assert(not gearButton.title:GetText():find("◆",1,true) and shoulder.title:GetText():find("◆",1,true))
+assert(visibleGear()==previewGear,"unlocking the preview changed gear")
+gearButton.hooks.OnClick(gearButton,"RightButton")
+plannerClick("왼쪽 고정 해제")
+assert(not balancePins[1] and balancePins[2][1]==rightButton.item,"clearing a column must only clear locks in that column")
+assert(visibleGear()==previewGear,"clearing both slots in one column changed gear")
+plannerClick("오른쪽 고정 해제")
+assert(not balancePins[2])
+gearButton.hooks.OnClick(gearButton,"LeftButton")
+plannerClick("커스텀 · 전체 EP 순위")
+plannerClick("추천 세트로 초기화")
+assert(visibleGear()==recommendedGear,"explicit reset did not restore recommendations")
 local before,opposite=gearButton.item,rightButton.item
+local chest=gearButtons[9]
+local function chooseCustomHead(id)
+    gearButton.hooks.OnClick(gearButton,"LeftButton")
+    plannerClick("커스텀 · 전체 EP 순위")
+    for _,entry in ipairs(nodes) do
+        if rawget(entry,"id")==id and entry:IsShown() then
+            entry.hooks.OnClick(entry)
+            assert(gearButton.item==id)
+            return
+        end
+    end
+    error("replacement head missing from picker")
+end
 gearButton.hooks.OnClick(gearButton,"LeftButton")
 plannerClick("커스텀 · 전체 EP 순위")
 local picked
 for _,entry in ipairs(nodes) do
-    if rawget(entry,"id") and entry:IsShown() and entry.id~=before then
+    if rawget(entry,"id") and entry:IsShown() and entry.id~=before
+        and not ns.plan(ns.classes[2],"balance",{rank=2,target=12,pins={[1]=entry.id,[5]=chest.item}}) then
         assert(entry:GetText():find("교체 후 적중",1,true) and entry:GetText():find("ΔDPS",1,true)
             and entry:GetText():find("ΔEP",1,true))
         picked=entry.id
@@ -215,9 +281,46 @@ for _,entry in ipairs(nodes) do
     end
 end
 assert(picked and gearButton.item==picked and rightButton.item==opposite)
+local customGear=visibleGear()
+shoulder.hooks.OnClick(shoulder,"RightButton")
+assert(visibleGear()==customGear,"locking a different slot discarded custom gear")
+plannerClick("야성 · 곰");plannerClick("조화")
+assert(visibleGear()==customGear,"switching specialization discarded the locked custom gear")
+plannerClick("왼쪽 고정 해제")
+assert(visibleGear()==customGear,"clearing a lock discarded custom gear")
+-- The replacement head and the recommended chest have no shared measured leather set.
+local chestId=chest.item
+gearButton.hooks.OnClick(gearButton,"RightButton")
+chest.hooks.OnClick(chest,"RightButton")
+plannerClick("고정 장비로 계산")
+assert(BiSFitPlanner.status[1]:GetText():find("없",1,true),"no measured set should match these locks")
+assert(gearButton.item==picked and chest.item==chestId and balancePins[1][1]==picked and balancePins[1][5]==chestId,
+    "an unsuccessful calculation must leave both locked items available to unlock")
+gearButton.hooks.OnClick(gearButton,"RightButton")
+assert(not balancePins[1][1] and balancePins[1][5]==chestId)
+plannerClick("고정 장비로 계산")
+assert(visibleGear(1)==recommendedLeft,"remaining chest lock should allow the original best set")
+plannerClick("왼쪽 고정 해제")
+-- Start from a custom head, then optimize two other slots while keeping the opposite preview.
+chooseCustomHead(picked)
+shoulder.hooks.OnClick(shoulder,"RightButton")
+chest.hooks.OnClick(chest,"RightButton")
+rightButton.hooks.OnClick(rightButton,"LeftButton")
+for _,entry in ipairs(nodes) do
+    if rawget(entry,"id") and entry:IsShown() and entry.id~=rightButton.item then entry.hooks.OnClick(entry);break end
+end
+local oppositePreview=visibleGear(2)
+assert(BiSFitPlanner.restore:IsShown() and rightButton.item~=opposite)
+plannerClick("고정 장비로 계산")
+assert(visibleGear(1)==recommendedLeft and balancePins[1][3]==shoulder.item and balancePins[1][5]==chestId,
+    "explicit calculation must display the best measured set matching both locks")
+assert(visibleGear(2)==oppositePreview and BiSFitPlanner.restore:IsShown(),"calculation changed an unpinned preview")
+plannerClick("미리보기 · 추천으로 복귀")
+plannerClick("왼쪽 고정 해제")
+chooseCustomHead(picked)
 plannerClick("추천 세트로 초기화")
 assert(gearButton.item==before and rightButton.item==opposite)
-print("OK: custom EP selection, independent column, reset")
+print("OK: stable gear in both columns across locks, previews, custom edits and reset")
 -- 18 hit rating goes from 7.0 to 8.8% equipment hit; only 8 rating contributes
 -- to the chosen 7.8% goal. A spell hit goal can value all 18 rating on the same kit.
 ns.itemEP.example={[1]=140,[2]=36,[3]=10,[4]=14}

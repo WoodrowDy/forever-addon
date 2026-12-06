@@ -20,54 +20,85 @@ local function tip(b,message)
     end)
     b:SetScript("OnLeave",function() GameTooltip:Hide() end)
 end
-local preview,picker
+local previews={}
+local picker
 local activeRank
 local function sideQuery(side)
-    local pin=settings.pins[side] or {}
-    return {target=settings.target or defaultTarget, rank=activeRank, pin=pin.id, pinSlot=pin.slot,
+    return {target=settings.target or defaultTarget, rank=activeRank, pins=settings.pins[side],
+            pin=settings.legacyPins and settings.legacyPins[side],
             noRep=settings.noRep,noTier=settings.noTier,prefer=false}
 end
 local displayed={}
 local function customKey(side,p)
-    return table.concat({side,p.noRep and 1 or 0,p.noTier and 1 or 0,p.pinSlot or 0,p.pin or 0},"/")
+    local parts={side,p.noRep and 1 or 0,p.noTier and 1 or 0}
+    for slot=1,17 do
+        local id=p.pins and p.pins[slot]
+        if id then
+            parts[#parts+1]=slot
+            parts[#parts+1]=id
+        end
+    end
+    -- Keep the existing keys for saved sets with zero or one lock.
+    if #parts==3 or p.pin then
+        parts[#parts+1]=0
+        parts[#parts+1]=p.pin or 0
+    end
+    return table.concat(parts,"/")
+end
+local function changeLock(side,slot,id)
+    local pins=settings.pins[side] or {}
+    if slot then
+        if pins[slot] then pins[slot]=nil else pins[slot]=id end
+        settings.pins[side]=next(pins) and pins or nil
+    else
+        settings.pins[side]=nil
+        if settings.legacyPins then settings.legacyPins[side]=nil end
+    end
+    previews[side]=nil
+    redraw(side)
+end
+local function calculateLocked()
+    for side=1,2 do
+        local p=sideQuery(side)
+        if p.pins or p.pin then
+            if settings.custom then settings.custom[customKey(side,p)]=nil end
+            previews[side]=nil
+        end
+    end
+    redraw()
 end
 local function openPicker(slot,side,custom)
-    local options={slot=slot,side=side,ids={}}
-    ns.plan(ns.classes[classIndex],role,sideQuery(side),options)
-    local ids={}
-    for id in pairs(options.ids) do ids[#ids+1]=id end
     local c=ns.classes[classIndex]
     local p=sideQuery(side)
     local key=customKey(side,p)
     settings.custom=settings.custom or {}
-    local gear=displayed[side]
-    local deltas,spellDeltas,direct={},{},{}
+    local gear=displayed[side] and displayed[side].row.gear
+    local ids,deltas,spellDeltas={},{},{}
     if gear then
-        local legal=ns.customOptions(c,role,p,side==1,gear,slot)
-        for _,id in ipairs(legal) do direct[id]=true end
-        if custom then ids=legal end
+        local options={slot=slot,side=side,ids={}}
+        if not custom then ns.plan(c,role,p,options) end
+        for _,id in ipairs(ns.customOptions(c,role,p,side==1,gear,slot)) do
+            if custom or options.ids[id] then ids[#ids+1]=id end
+        end
         local baseEP=ns.gearEP(role,gear,p.target)
         -- Enhancement can still benefit from spell hit after meeting the melee goal.
         local spellGoal=role=="enhancement" and
             ns.roles.elemental[2]-(activeRank or ns.referenceRank(role))*c.talent.step
         local spellBase=spellGoal and ns.gearEP(role,gear,spellGoal)
         for _,id in ipairs(ids) do
-            if direct[id] then
-                local updated=ns.replacementGear(c,gear,slot,id)
-                local ep=ns.gearEP(role,updated,p.target)
-                if ep and baseEP then
-                    deltas[id]=math.floor((ep-baseEP)*10000+0.5)/10000
-                end
-                if spellBase then
-                    local spellEP=ns.gearEP(role,updated,spellGoal)
-                    if spellEP then spellDeltas[id]=spellEP-spellBase end
-                end
+            local updated=ns.replacementGear(c,gear,slot,id)
+            local ep=ns.gearEP(role,updated,p.target)
+            if ep and baseEP then
+                deltas[id]=math.floor((ep-baseEP)*10000+0.5)/10000
+            end
+            if spellBase then
+                local spellEP=ns.gearEP(role,updated,spellGoal)
+                if spellEP then spellDeltas[id]=spellEP-spellBase end
             end
         end
     end
     local function orderScore(id) return deltas[id] or ns.itemEP[role][id] end
     table.sort(ids,function(a,b)
-        if direct[a]~=direct[b] then return direct[a]==true end
         local x,y=orderScore(a),orderScore(b)
         if x==y then return a<b end
         return x>y
@@ -93,6 +124,7 @@ local function openPicker(slot,side,custom)
         picker.nextSlot=button(picker,315,390,82,"다음 부위",function() openPicker(picker.slot%17+1,picker.side,true) end)
         picker.reset=button(picker,128,390,150,"추천 세트로 초기화",function()
             settings.custom[picker.key]=nil
+            previews[picker.side]=nil
             redraw()
             openPicker(picker.slot,picker.side,true)
         end)
@@ -101,12 +133,13 @@ local function openPicker(slot,side,custom)
             local b=button(picker,12,36+(i-1)*27,696,"",function(self)
                 if picker.custom then
                     settings.custom[picker.key]=ns.replacementGear(ns.classes[classIndex],picker.gear,picker.slot,self.id)
-                    preview=nil
+                    previews[picker.side]=nil
                     redraw()
                     openPicker(picker.slot,picker.side,true)
                     return
                 end
-                preview={slot=picker.slot,side=picker.side,id=self.id}
+                if not picker.gear then return end
+                previews[picker.side]=ns.replacementGear(ns.classes[classIndex],picker.gear,picker.slot,self.id)
                 picker:Hide();redraw()
             end)
             b:SetScript("OnEnter",function(self)
@@ -131,14 +164,12 @@ local function openPicker(slot,side,custom)
                 if b.id then
                     local rating=self.deltas[b.id] and string.format("ΔEP %+.2f",self.deltas[b.id]) or string.format("기본 EP %.2f",ns.itemEP[role][b.id])
                     local label=string.format("%d위  |  %s  |  %s",self.ranks[b.id],rating,ns.slotItemName(self.slot,b.id))
-                    if self.gear and self.direct[b.id] then
+                    if self.gear then
                         local updated=ns.replacementGear(ns.classes[classIndex],self.gear,self.slot,b.id)
                         local hit=ns.gearHitRating(updated)
                         local after=ns.customScore(role,updated,activeRank)
                         local delta=self.baseScore and after and string.format("%+.2f",after-self.baseScore) or "미측정"
                         label=label..string.format("  |  교체 후 적중 %.1f%%  |  Δ%s %s",hit/10,self.unit,delta)
-                    elseif self.gear then
-                        label=ns.slotItemName(self.slot,b.id).."  |  다른 부위도 바꿔야 착용 가능"
                     end
                     b:SetText(label)
                     b:Show()
@@ -167,7 +198,7 @@ local function openPicker(slot,side,custom)
     end
     picker.baseScore=gear and ns.customScore(role,gear,activeRank)
     picker.unit=role=="bear" and "TMI" or (role=="restoration" or role=="druidHeal") and "HPS" or "DPS"
-    picker.ranks,picker.deltas,picker.spellDeltas,picker.direct=ranks,deltas,spellDeltas,direct
+    picker.ranks,picker.deltas,picker.spellDeltas=ranks,deltas,spellDeltas
     picker.slot,picker.side,picker.ids,picker.page=slot,side,ids,1
     picker:render();picker:Show()
 end
@@ -186,10 +217,21 @@ local function profile()
         end
         p.pin,p.pinSlot=nil,nil
     end
+    for side,old in pairs(p.pins) do
+        if old.id then
+            if old.slot then
+                p.pins[side]={[old.slot]=old.id}
+            else
+                p.legacyPins=p.legacyPins or {}
+                p.legacyPins[side]=old.id
+                p.pins[side]=nil
+            end
+        end
+    end
     return p
 end
 local function selectRole(key)
-    preview=nil
+    previews={}
     role=key
     db.lastRole[classIndex]=key
     settings=profile()
@@ -252,9 +294,11 @@ local function build()
     for i=1,4 do selectors[i]=button(frame,16+(i-1)*109,42,105,"",function(self) selectRole(self.key) end) end
     for side=1,2 do
         button(frame,475+(side-1)*113,42,110,side==1 and "왼쪽 고정 해제" or "오른쪽 고정 해제",function()
-            settings.pins[side]=nil;preview=nil;redraw()
+            if settings.pins[side] or (settings.legacyPins and settings.legacyPins[side]) then changeLock(side) end
         end)
     end
+    frame.calculate=button(frame,890,42,148,"고정 장비로 계산",calculateLocked)
+    tip(frame.calculate,function() return "고정한 부위를 모두 포함하는 측정 세트 중 각 열의 추천 장비를 찾습니다." end)
     frame.goalLabel=text(frame,16,84)
     frame.target=numberBox(156);frame.apply=button(frame,205,77,62,"조회",function() submit(false) end)
     frame.bonusLabel=text(frame,282,84,"적중 특성 (포인트)")
@@ -264,8 +308,8 @@ local function build()
         if rank==nil then frame.notice:SetText("현재 캐릭터 특성 확인 불가 · 포인트를 직접 입력하세요.");return end
         settings.rank=nil;settings.target=nil;selectRole(role)
     end)
-    frame.rep=button(frame,700,42,90,"",function() preview=nil;settings.noRep=not settings.noRep;redraw() end)
-    frame.tier=button(frame,795,42,90,"",function() preview=nil;settings.noTier=not settings.noTier;redraw() end)
+    frame.rep=button(frame,700,42,90,"",function() previews={};settings.noRep=not settings.noRep;redraw() end)
+    frame.tier=button(frame,795,42,90,"",function() previews={};settings.noTier=not settings.noTier;redraw() end)
     frame.target:SetScript("OnEnterPressed",function() submit(false) end)
     frame.bonus:SetScript("OnEnterPressed",function() submit(true) end)
     frame.notice=text(frame,16,114)
@@ -281,7 +325,7 @@ local function build()
     end
     frame.head={text(frame,86,142),text(frame,382,142)}
     frame.restore=button(frame,0,0,142,"미리보기 · 추천으로 복귀",function()
-        preview=nil
+        previews={}
         redraw()
     end)
     frame.materialNote=text(frame,86,178)
@@ -296,12 +340,7 @@ local function build()
             b:SetScript("OnClick",function(self,key)
                 if key~="RightButton" then openPicker(slot,side);return end
                 if not self.item or self.item==0 then return end
-                preview=nil
-                local pin=settings.pins[side]
-                if pin and pin.id==self.item and (not pin.slot or pin.slot==slot) then
-                    settings.pins[side]=nil
-                else settings.pins[side]={id=self.item,slot=slot} end
-                redraw()
+                changeLock(side,slot,self.item)
             end)
             b:RegisterForClicks("LeftButtonUp","RightButtonUp")
             local bg=b:CreateTexture(nil,"BACKGROUND")
@@ -317,10 +356,11 @@ local function build()
             end
             b.source:SetTextColor(.69,.73,.78)
             b:SetScript("OnEnter",function(self)
-                if not self.item or self.item==0 then return end
+                if not ns.data.items[self.item] then return end
                 GameTooltip:SetOwner(self,"ANCHOR_RIGHT");GameTooltip:SetHyperlink("item:"..self.item)
                 GameTooltip:AddLine(ns.data.items[self.item][2],1,.8,.5,true)
-                GameTooltip:AddLine(string.format("아이템 기본 EP %.2f",ns.itemEP[role][self.item]),.6,1,.8)
+                local ep=ns.itemEP[role][self.item]
+                if ep then GameTooltip:AddLine(string.format("아이템 기본 EP %.2f",ep),.6,1,.8) end
                 if self.delta~=nil then
                     GameTooltip:AddLine(string.format("반대 열의 이 부위만 교체  %+.2f %s",self.delta,self.unit),1,.84,.5)
                 elseif self.unmeasured then GameTooltip:AddLine("이 단일 교체 조합은 미측정",.8,.8,.8) end
@@ -346,7 +386,7 @@ local function build()
     frame.conditions:SetWidth(402);frame.conditions:SetJustifyH("LEFT")
     frame.conditions:SetSpacing(2)
 end
-redraw=function()
+redraw=function(preserveSide)
     local c=ns.classes[classIndex]
     local limit=ns.roles[role][2]
     for _,widget in ipairs({frame.target,frame.apply,frame.goalLabel}) do
@@ -366,29 +406,52 @@ redraw=function()
     for _,b in ipairs(selectors) do if b.key==role then b:Disable() else b:Enable() end end
     local query=sideQuery(1)
     if picker then picker:Hide() end
-    if preview then
+    if next(previews) then
         frame.restore:ClearAllPoints()
         frame.restore:SetPoint("TOPRIGHT",frame,"TOPLEFT",945,-8)
         frame.restore:Show()
     else
         frame.restore:Hide()
     end
-    local left,unused,leftCount=ns.plan(c,role,query,nil,preview)
-    local _,right,_,rightCount=ns.plan(c,role,sideQuery(2),nil,preview)
+    local left,unused,leftCount=ns.plan(c,role,query)
+    local _,right,_,rightCount=ns.plan(c,role,sideQuery(2))
     local function visibleSet(side,recommended)
-        local key=customKey(side,sideQuery(side))
-        local gear=settings.custom and settings.custom[key]
-        if not gear or (preview and preview.side==side) then return recommended end
-        -- A new item database can retire a previously saved custom item.
-        for _,id in ipairs(gear) do
-            if id~=0 and (not ns.data.items[id] or not ns.itemEP[role][id]) then return recommended end
+        local p=sideQuery(side)
+        local key=customKey(side,p)
+        local custom=settings.custom
+        local previous=displayed[side]
+        if preserveSide==side and previous then
+            settings.custom=custom or {}
+            custom=settings.custom
+            local gear=previous.row.gear
+            if previous.custom or not recommended or table.concat(gear,",")~=table.concat(recommended.row.gear,",") then
+                custom[key]={unpack(gear)}
+            else
+                custom[key]=nil
+            end
         end
-        local score,row=ns.customScore(role,gear,activeRank)
-        local hit=ns.gearHitRating(gear)/10
-        return {row=row or {gear=gear},score=score,hit=hit,other=0,
-            short=math.max(0,(query.target or 0)-hit),custom=true}
+        local gear=previews[side] or custom and custom[key]
+        local result=gear and ns.customResult(c,role,p,gear) or recommended
+        -- Very early saves stored just an item ID. Resolve paired slots from the displayed set.
+        if p.pin and result then
+            for slot,id in ipairs(result.row.gear) do
+                if id==p.pin then
+                    settings.pins[side]={[slot]=id}
+                    settings.legacyPins[side]=nil
+                    if custom and custom[key] then
+                        custom[customKey(side,sideQuery(side))]=custom[key]
+                        custom[key]=nil
+                    end
+                    break
+                end
+            end
+        end
+        return result
     end
     left,right=visibleSet(1,left),visibleSet(2,right)
+    if next(settings.pins) or (settings.legacyPins and next(settings.legacyPins)) then
+        frame.calculate:Enable()
+    else frame.calculate:Disable() end
     local pureMax=limit and ns.maxGearHit(role,query,true)
     local shortage=pureMax and (query.target or 0)-pureMax
     frame.materialNote:SetText(left and shortage and shortage>0 and
@@ -402,14 +465,18 @@ redraw=function()
         (" · "..source.." · 장비 목표 "..tostring(query.target).."%"..(settings.target and " (직접 설정)" or "")) or ""))
 
     for side=1,2 do
-        local pin=settings.pins[side]
+        local pins=settings.pins[side] or {}
+        local count=sideQuery(side).pin and 1 or 0
+        for _ in pairs(pins) do count=count+1 end
         local r=left
         if side==2 then r=right end
-        displayed[side]=r and r.row.gear
-        local rankLabel=r and r.custom and "커스텀" or preview and preview.side==side and "미리보기" or "측정 세트 1위"
-        frame.head[side]:SetText((side==1 and mode or "혼합 허용")..(pin and " ◆" or "")..(r and (" · "..rankLabel.." · "..(r.score and string.format("%.1f %s",r.score,unit) or unit.." 미측정")) or ""))
+        displayed[side]=r
+        local rankLabel=previews[side] and "미리보기" or r and r.custom and "커스텀" or "측정 세트 1위"
+        frame.head[side]:SetText((side==1 and mode or "혼합 허용")..(count>0 and (" · "..count.."부위 고정") or "")..(r and (" · "..rankLabel.." · "..(r.score and string.format("%.1f %s",r.score,unit) or unit.." 미측정")) or ""))
         frame.status[side]:SetText(limit and (ns.planStatus(r,side==1 and c or nil)..(r and string.format(" · %.1f / %.1f%%",r.hit,query.target)..(r.hit>query.target and string.format(" · %.1f%%p 초과",r.hit-query.target) or "") or "")) or (r and "치유 기준" or "조건에 맞는 후보 없음"))
-        if not r and ref and activeRank and activeRank~=ref then
+        if not r and count>0 then
+            frame.status[side]:SetText("고정 조건에 맞는 측정 세트 없음")
+        elseif not r and ref and activeRank and activeRank~=ref then
             frame.status[side]:SetText("선택 특성·고정 조건의 측정 후보 없음")
         end
         if r and r.healing then
@@ -418,7 +485,7 @@ redraw=function()
             frame.status[side]:SetText(string.format("%s · 받는 DPS %.1f",ns.planStatus(r,side==1 and c or nil),r.dtps))
         end
         for slot,line in ipairs(rows) do
-            local b=line[side];local id=r and r.row.gear[slot];b.item=id
+            local b=line[side];local id=r and r.row.gear[slot] or pins[slot];b.item=id
             local opposite=left
             if side==1 then opposite=right end
             local differs = r and opposite and id ~= opposite.row.gear[slot]
@@ -426,15 +493,19 @@ redraw=function()
             b.delta=opposite and opposite.score and ns.swapDelta(role,opposite.row,slot,id,activeRank,c)
             b.unmeasured=opposite and id and b.delta==nil
             b.unit=unit
-            if id and id>0 then
-                b.title:SetText((differs and "↔ " or "")..(pin and pin.id==id and (not pin.slot or pin.slot==slot) and "◆ " or "")..ns.slotItemName(slot,id))
-                local info=ns.data.items[id]
+            local info=ns.data.items[id]
+            if info and id~=0 then
+                b.title:SetText((differs and "↔ " or "")..(pins[slot]==id and "◆ " or "")..ns.slotItemName(slot,id))
                 local color=ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info[4]]
                 b.title:SetTextColor(color and color.r or 1,color and color.g or 1,color and color.b or 1)
                 b.source:SetText(info[2] or "")
                 local icon=C_Item.GetItemIconByID(id)
                 if not icon and info[5] and info[5]~="" then icon="Interface\\Icons\\"..info[5] end
                 b.icon:SetTexture(icon or 134400);b.icon:Show()
+            elseif pins[slot] then
+                b.title:SetText("◆ 아이템 #"..pins[slot])
+                b.source:SetText("현재 목록에 없음 · 우클릭으로 고정 해제")
+                b.icon:Hide()
             else b.title:SetText("—");b.source:SetText("");b.icon:Hide() end
         end
     end
@@ -511,7 +582,7 @@ redraw=function()
                 criteria=criteria..string.format("\n%s 등록 장비 최대 적중 %.1f%%",label,maxHit)
                 local result=right
                 if side==1 then result=left end
-                if not preview and result and not result.custom and maxHit>=(query.target or 0) and (not result or result.short>0) then
+                if not previews[side] and result and not result.custom and maxHit>=(query.target or 0) and (not result or result.short>0) then
                     frame.status[side]:SetText("목표 달성 가능 · 충족한 측정 후보 없음")
                 end
             end
@@ -527,7 +598,7 @@ redraw=function()
             end
         end
     end
-    if unit=="DPS" and not preview and left and not left.custom and left.other==0 and left.short==0 then
+    if unit=="DPS" and not previews[1] and left and not left.custom and left.other==0 and left.short==0 then
         local step,slot=ns.oneArmorUpgrade(c,role,query,left)
         if step then
             criteria=criteria..string.format("\n한 부위만 교체 · %s · %s · %+.2f DPS",
@@ -548,7 +619,7 @@ redraw=function()
     frame.criteria=profile.."\n"..criteria..confirmation.."\n등록 후보 내 비교 · 데이터 "..ns.data.date
     frame.conditions:SetText(frame.criteria)
     frame.summary:SetText((delta:gsub("^ · ","")))
-    frame.footer:SetText(string.format("현재 조건의 측정 후보 · %s %d조합 / 혼합 %d조합 · 좌클릭 교체 · 우클릭 해당 열 고정/해제",mode,leftCount,rightCount))
+    frame.footer:SetText(string.format("현재 조건의 측정 후보 · %s %d조합 / 혼합 %d조합 · 좌클릭 교체 · 우클릭 부위 고정/해제",mode,leftCount,rightCount))
 end
 SLASH_BISFITPLAN1="/bis"
 SLASH_BISFITPLAN2="/bisfit"
@@ -559,7 +630,7 @@ SlashCmdList.BISFITPLAN=function()
     db=BiSFitCharacter
     if not db.profiles then
         db.profiles={}
-        if db.spec and db.pin then db.profiles[db.spec]={pin=db.pin} end
+        if db.spec and db.pin then db.profiles[db.spec]={pin=db.pin,pinSlot=db.pinSlot} end
     end
     db.lastRole=db.lastRole or {}
     if not frame then build() end
