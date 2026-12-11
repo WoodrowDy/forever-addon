@@ -19,7 +19,7 @@
 
 ## 적중과 드루이드 EP
 
-- 고정한 엔진의 주문 데이터에서 해일의 집중(16179)은 1점당 1%p, 자연의 테두리(16819)는 1점당 2%p의 근접·주문 적중을 부여합니다. 드루이드의 0/2·1/2·2/2는 각각 0·2·4%p입니다. [주술사 등급별 값](https://github.com/wowsims/forever/blob/32522a2dbc7c1145a71bed2e805a659fd16454b4/sim/core/spelldata/spells_auto_gen.go#L39969) · [드루이드 등급별 값](https://github.com/wowsims/forever/blob/32522a2dbc7c1145a71bed2e805a659fd16454b4/sim/core/spelldata/spells_auto_gen.go#L39991)
+- 고정한 엔진의 주문 데이터에서 해일의 집중(16179)은 1점당 1%p, 자연의 테두리(16819)는 1점당 2%p의 근접·주문 적중을 부여합니다. 드루이드의 0/2·1/2·2/2는 각각 0·2·4%p입니다. [주술사 등급별 값](https://github.com/wowsims/forever/blob/694f13b3920baf8084ceea7947a86520f9c90bbe/sim/core/spelldata/spells_auto_gen.go#L40316) · [드루이드 등급별 값](https://github.com/wowsims/forever/blob/694f13b3920baf8084ceea7947a86520f9c90bbe/sim/core/spelldata/spells_auto_gen.go#L40338)
 - 레이드 비교 기준과 특성별 보정은 [Method](https://www.method.gg/wow-forever/how-does-hit-chance-work-in-wow-forever), [WoWF 주술사](https://wowf.io/en/talents/shaman), [WoWF 드루이드](https://wowf.io/en/talents/druid)를 참조합니다.
 - 조화는 [WoWSims PreBiSEpWeights](https://github.com/wowsims/forever/blob/a73af7145111ce19c621e3b5f678553adf326907/ui/specs/druid/balance/presets.ts), 표범은 [CatEp / BearEp](https://github.com/wowsims/forever/blob/a73af7145111ce19c621e3b5f678553adf326907/ui/specs/druid/feral_ep.ts)의 장비 기본 능력치와 무기 DPS를 사용합니다. 곰은 BearEp의 방어 성분만 후보 선별에 씁니다. 회복 드루이드의 지속 HPS는 단일 주문·고정 MP5 모델입니다.
 
@@ -65,6 +65,8 @@ WoWF의 [고양 부위별 후보](https://wowf.io/en/bis/shaman/enhancement)에 
 
 ## 전체 갱신의 기준 버전
 
-`self-buffs-v2`는 WoWSims Forever 커밋 `32522a2dbc7c1145a71bed2e805a659fd16454b4`으로 엔진·아이템 DB·특성 트리·역할별 행동 순서를 고정합니다. 적중 특성에 맞는 51점 딜 빌드는 BiSFit에서 별도로 구성·검증합니다. 게임이 업데이트되면 변경 사항을 대조한 뒤 리비전과 레퍼런스를 함께 올립니다. 원본 WoWSims 라이선스는 `dev/WoWSims-LICENSE`에 있습니다. [고정한 WoWSims 소스](https://github.com/wowsims/forever/tree/32522a2dbc7c1145a71bed2e805a659fd16454b4) · [포에버 공식 드루이드 변경 사항](https://us.forums.blizzard.com/en/wow/t/2403040/16) · [기준 빌드와 특성 검증](dev/talent_profiles.py)
+`self-buffs-v2`는 WoWSims Forever 커밋 `694f13b3920baf8084ceea7947a86520f9c90bbe`으로 엔진·아이템 DB·특성 트리·역할별 행동 순서를 고정합니다. 적중 특성에 맞는 51점 딜 빌드는 BiSFit에서 별도로 구성·검증합니다. 게임이 업데이트되면 변경 사항을 대조한 뒤 리비전과 레퍼런스를 함께 올립니다. 원본 WoWSims 라이선스는 `dev/WoWSims-LICENSE`에 있습니다. [고정한 WoWSims 소스](https://github.com/wowsims/forever/tree/694f13b3920baf8084ceea7947a86520f9c90bbe) · [포에버 공식 드루이드 변경 사항](https://us.forums.blizzard.com/en/wow/t/2403040/16) · [기준 빌드와 특성 검증](dev/talent_profiles.py)
 
 2026-12-10 갱신에서는 스칼로맨스 획득처가 등록된 Gravetoll Gavel (276069), Soulwoven Drape (276072), Band of the Damned (276073)가 두 직업의 프리레이드 후보에 추가됩니다. 기존 후보 중 5초당 생명력 회복이 추가된 장비는 Savage Gladiator Leggings (+6), Blood-Etched Blade (+8), Ring of Demonic Potency (+12), Stoneflower Staff (+18)입니다. 고양·정기·조화·표범·곰의 행동 순서도 같은 커밋의 기본 설정을 따릅니다. [아이템 DB](https://github.com/wowsims/forever/blob/32522a2dbc7c1145a71bed2e805a659fd16454b4/assets/database/db.json)
+
+2026-12-11 기준 프리레이드 후보는 주술사 508개, 드루이드 404개입니다. 전날과 아이템 목록 및 기본 능력치가 같습니다. 이 목록은 스칼로맨스 추가 장비 3종을 포함합니다. 공격대 드롭과 티어 1 장비는 프리레이드 획득처 범위에서 제외합니다. [WoWSims 변경 내역](https://github.com/wowsims/forever/compare/32522a2dbc7c1145a71bed2e805a659fd16454b4...694f13b3920baf8084ceea7947a86520f9c90bbe)

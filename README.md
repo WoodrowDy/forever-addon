@@ -108,13 +108,13 @@ WoW 포에버 주술사와 드루이드의 프리레이드 장비를 비교하�
 <details>
 <summary>개발 환경에서 전체 데이터 재계산</summary>
 
-엔진, 장비 DB, 특성 트리와 행동 순서는 같은 WoWSims 커밋(`32522a2dbc7c1145a71bed2e805a659fd16454b4`)을 사용합니다. 리비전을 올릴 때는 참조 프로필과 특성 검증도 함께 갱신합니다. 새 획득처는 제작 재료와 드롭 위치를 확인한 후 `dev/catalog.ts`에 추가합니다. [WoWSims Forever](https://github.com/wowsims/forever)
+엔진, 장비 DB, 특성 트리와 행동 순서는 같은 WoWSims 커밋(`694f13b3920baf8084ceea7947a86520f9c90bbe`)을 사용합니다. 리비전을 올릴 때는 참조 프로필과 특성 검증도 함께 갱신합니다. 새 획득처는 제작 재료와 드롭 위치를 확인한 후 `dev/catalog.ts`에 추가합니다. [WoWSims Forever](https://github.com/wowsims/forever)
 
 로컬 실행에는 Node 24, Python 3, Lua 5.1, protoc, protoc-gen-go와 WoWSims의 `go.mod`에 지정된 Go 버전이 필요합니다. BiSFit 저장소 루트에서 다음 명령을 실행하면 네 측정 파일과 설치 ZIP을 생성합니다.
 
 ```sh
 git clone https://github.com/wowsims/forever.git ../wowsims-forever
-git -C ../wowsims-forever checkout 32522a2dbc7c1145a71bed2e805a659fd16454b4
+git -C ../wowsims-forever checkout 694f13b3920baf8084ceea7947a86520f9c90bbe
 addon_dir="$(pwd)"
 (
   cd ../wowsims-forever
