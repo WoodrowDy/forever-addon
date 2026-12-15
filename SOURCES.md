@@ -1,6 +1,8 @@
 # 데이터 출처
 
-엔진과 캐릭터 능력치, 아이템 ID, 장비 제한과 룻 테이블은 같은 WoWSims 리비전을 사용합니다. 다음 링크는 최초 릴리스의 근거입니다.
+현재 전체 갱신은 WoWSims Forever의 같은 커밋에서 엔진, 아이템 ID, 능력치와 착용 조건을 읽습니다. 획득처는 아래 자료를 대조해 보완합니다. [현재 기준 버전](https://github.com/wowsims/forever/tree/18192025abbbbe83425f7c38a23772078621490f)
+
+### 최초 릴리스 자료
 
 - [고정된 WoWSims 리비전](https://github.com/wowsims/forever/tree/a73af7145111ce19c621e3b5f678553adf326907)
 - [아이템 DB](https://github.com/wowsims/forever/blob/a73af7145111ce19c621e3b5f678553adf326907/assets/database/db.json)
@@ -17,9 +19,18 @@
 
 게임 안 캐릭터 장비·인벤토리 또는 유저 로그를 외부로 전송하는 기능은 없습니다. 아이템 이름과 툴팁은 가능하면 실행 중인 게임 클라이언트에서 읽습니다.
 
+## 1단계 공격대 및 티어 1
+
+2026년 12월 15일 한국 시간 기준으로 하이잘 정상(16597), 지하 심굴(16871), 오닉시아의 둥지(2159)의 드롭 목록과 아이템 레벨 상향을 반영했습니다. 능력치는 WoWSims DB의 기본 스케일을 사용합니다. [공식 적용 공지](https://us.forums.blizzard.com/en/wow/t/wow-forever-raid-items-update-incoming/2447823/389) · [획득처 갱신](https://github.com/wowsims/forever/pull/1571) · [핫픽스 114977](https://github.com/wowsims/forever/pull/1582)
+
+- DB에 획득처가 없는 경우에만 별도 목록의 보스 정보를 사용합니다. 교체 후보와 추천 순위는 애드온에서 계산합니다. [하이잘 전리품](https://www.wowhead.com/forever/guide/raids/hyjal-summit/rewards-loot-item-levels) · [하이잘 보스별 목록](https://wowtbc.gg/warcraftforever/loot-tables/raids/hyjal-summit/) · [하이잘 공략](https://www.icy-veins.com/wow-forever/hyjal-summit-overview) · [오닉시아](https://www.icy-veins.com/wow-forever/onyxia-boss-guide)
+- 주술사 세트 2109~2111과 드루이드 세트 2112~2115의 토큰 교환 장비 42개를 포함합니다. 머리 68, 어깨·손·발 70, 가슴·다리 72레벨입니다. 부위 간 공통 착용 한도가 적용되는 60레벨 제작 장비 28개는 제외합니다. [티어 1 교환 방식](https://www.wowforeveraddon.com/raids/tier-sets/)
+- 두 범위에서 드루이드의 장창을 허용합니다. 보조 무기 전용 단검·장착 무기 13399, 17738, 18392는 두 직업에서 제외합니다. [무기 숙련 안내](https://www.wowhead.com/forever/guide/classes/weapon-trainer-skill-locations)
+- 티어를 포함한 발동·사용 효과는 측정 엔진이 지원하는 범위에서 반영합니다. 예를 들어 Old Gloomlurker Eye(278419)의 사용 효과는 이 버전의 엔진에서 제외됩니다. [사용 효과 구현](https://github.com/wowsims/forever/blob/18192025abbbbe83425f7c38a23772078621490f/sim/common/forever/stat_bonus_cds_auto_gen.go#L454)
+
 ## 적중과 드루이드 EP
 
-- 고정한 엔진의 주문 데이터에서 해일의 집중(16179)은 1점당 1%p, 자연의 테두리(16819)는 1점당 2%p의 근접·주문 적중을 부여합니다. 드루이드의 0/2·1/2·2/2는 각각 0·2·4%p입니다. [주술사 등급별 값](https://github.com/wowsims/forever/blob/694f13b3920baf8084ceea7947a86520f9c90bbe/sim/core/spelldata/spells_auto_gen.go#L40316) · [드루이드 등급별 값](https://github.com/wowsims/forever/blob/694f13b3920baf8084ceea7947a86520f9c90bbe/sim/core/spelldata/spells_auto_gen.go#L40338)
+- 고정한 엔진의 주문 데이터에서 해일의 집중(16179)은 1점당 1%p, 자연의 테두리(16819)는 1점당 2%p의 근접·주문 적중을 부여합니다. 드루이드의 0/2·1/2·2/2는 각각 0·2·4%p입니다. [주술사 등급별 값](https://github.com/wowsims/forever/blob/18192025abbbbe83425f7c38a23772078621490f/sim/core/spelldata/spells_auto_gen.go#L40380) · [드루이드 등급별 값](https://github.com/wowsims/forever/blob/18192025abbbbe83425f7c38a23772078621490f/sim/core/spelldata/spells_auto_gen.go#L40402)
 - 레이드 비교 기준과 특성별 보정은 [Method](https://www.method.gg/wow-forever/how-does-hit-chance-work-in-wow-forever), [WoWF 주술사](https://wowf.io/en/talents/shaman), [WoWF 드루이드](https://wowf.io/en/talents/druid)를 참조합니다.
 - 조화는 [WoWSims PreBiSEpWeights](https://github.com/wowsims/forever/blob/a73af7145111ce19c621e3b5f678553adf326907/ui/specs/druid/balance/presets.ts), 표범은 [CatEp / BearEp](https://github.com/wowsims/forever/blob/a73af7145111ce19c621e3b5f678553adf326907/ui/specs/druid/feral_ep.ts)의 장비 기본 능력치와 무기 DPS를 사용합니다. 곰은 BearEp의 방어 성분만 후보 선별에 씁니다. 회복 드루이드의 지속 HPS는 단일 주문·고정 MP5 모델입니다.
 
@@ -59,13 +70,17 @@ WoWF의 [고양 부위별 후보](https://wowf.io/en/bis/shaman/enhancement)에 
 
 ## 적중 가능 범위와 딜 재측정
 
-등록된 착용 가능 아이템을 부위별로 묶고, 반지·장신구 쌍과 무기 조합에서 고유 착용 및 상호 배타 보상을 검사합니다. 고정 부위가 있으면 그 부위의 그룹에서 고정을 만족하는 최대 적중을 사용합니다. 최대 적중은 등록 아이템 기준이며 세트 보너스·외부 버프는 직접 입력한 장비 목표에 맞춰 별도로 다룹니다.
+등록된 착용 가능 아이템을 부위별로 묶고, 반지·장신구 쌍과 무기 조합에서 고유 착용 및 상호 배타 보상을 검사합니다. 최대 적중은 등록 장비와 적중 세트 효과를 함께 고려합니다. 장비 한 부위를 고정한 경우에는 해당 부위가 포함된 조합의 상한을 계산합니다. 여러 부위를 고정한 경우에는 측정된 후보만 비교하고 전체 장비의 이론 상한은 표시하지 않습니다. 반지·장신구는 수록된 칸 순서로 고정합니다.
+
+세트 121·122·143·2111·2114의 발동 부위 수와 효과를 적중 평점 단위로 관리합니다. 실제 시뮬레이션에는 장비 ID만 전달합니다. 후보 선별, 교체 EP와 화면의 적중 계산에 같은 세트 조건을 사용합니다. [세트별 기준](dev/hit_sets.json) · [던전 세트](https://github.com/wowsims/forever/blob/18192025abbbbe83425f7c38a23772078621490f/sim/common/forever/items_sets.go) · [제작 세트](https://github.com/wowsims/forever/blob/18192025abbbbe83425f7c38a23772078621490f/sim/common/forever/item_sets_auto_gen.go) · [주술사 티어](https://github.com/wowsims/forever/blob/18192025abbbbe83425f7c38a23772078621490f/sim/shaman/item_sets.go#L120) · [드루이드 티어](https://github.com/wowsims/forever/blob/18192025abbbbe83425f7c38a23772078621490f/sim/druid/item_sets.go#L36)
 
 평균 DPS의 순위는 1,600회 측정값으로 계산합니다. 각 딜 전문화의 기준 특성 등급에서 0부터 레이드 목표까지 1% 단위 장비 목표로 조회하고 기본 필터에서 서로 다른 추천 세트의 차이가 양쪽 표준오차 합의 두 배 이내면 각 세트를 독립 난수로 6,400회 다시 측정합니다. 이 확인용 표본은 최초 순위 선정에 쓰이지 않습니다. 두 독립 평균 차이의 약 95% 오차 폭은 1.96 × √(SE₁² + SE₂²)입니다. 고정·미리보기에서 처음 등장한 후보는 확인용 표본이 없을 수 있습니다.
 
 ## 전체 갱신의 기준 버전
 
-`self-buffs-v2`는 WoWSims Forever 커밋 `694f13b3920baf8084ceea7947a86520f9c90bbe`으로 엔진·아이템 DB·특성 트리·역할별 행동 순서를 고정합니다. 적중 특성에 맞는 51점 딜 빌드는 BiSFit에서 별도로 구성·검증합니다. 게임이 업데이트되면 변경 사항을 대조한 뒤 리비전과 레퍼런스를 함께 올립니다. 원본 WoWSims 라이선스는 `dev/WoWSims-LICENSE`에 있습니다. [고정한 WoWSims 소스](https://github.com/wowsims/forever/tree/694f13b3920baf8084ceea7947a86520f9c90bbe) · [포에버 공식 드루이드 변경 사항](https://us.forums.blizzard.com/en/wow/t/2403040/16) · [기준 빌드와 특성 검증](dev/talent_profiles.py)
+`self-buffs-v2`는 WoWSims Forever 커밋 `18192025abbbbe83425f7c38a23772078621490f`으로 엔진·아이템 DB·특성 트리·역할별 행동 순서를 고정합니다. 적중 특성에 맞는 51점 딜 빌드는 BiSFit에서 별도로 구성·검증합니다. 게임이 업데이트되면 변경 사항을 대조한 뒤 리비전과 레퍼런스를 함께 올립니다. 원본 WoWSims 라이선스는 `dev/WoWSims-LICENSE`에 있습니다. [고정한 WoWSims 소스](https://github.com/wowsims/forever/tree/18192025abbbbe83425f7c38a23772078621490f) · [포에버 공식 드루이드 변경 사항](https://us.forums.blizzard.com/en/wow/t/2403040/16) · [기준 빌드와 특성 검증](dev/talent_profiles.py)
+
+2026-12-15의 프리레이드 후보는 주술사 505개, 드루이드 405개입니다. 공격대를 포함하면 주술사 737개, 드루이드 586개입니다. Hedgecutter(18498)와 Treant's Bane(18538)의 발동 빈도는 각각 분당 2.05회로 조정됐고, Draconic Infused Emblem(22268)은 고유 착용으로 처리합니다. [아이템 DB](https://github.com/wowsims/forever/blob/18192025abbbbe83425f7c38a23772078621490f/assets/database/db.json)
 
 2026-12-10 갱신에서는 스칼로맨스 획득처가 등록된 Gravetoll Gavel (276069), Soulwoven Drape (276072), Band of the Damned (276073)가 두 직업의 프리레이드 후보에 추가됩니다. 기존 후보 중 5초당 생명력 회복이 추가된 장비는 Savage Gladiator Leggings (+6), Blood-Etched Blade (+8), Ring of Demonic Potency (+12), Stoneflower Staff (+18)입니다. 고양·정기·조화·표범·곰의 행동 순서도 같은 커밋의 기본 설정을 따릅니다. [아이템 DB](https://github.com/wowsims/forever/blob/32522a2dbc7c1145a71bed2e805a659fd16454b4/assets/database/db.json)
 

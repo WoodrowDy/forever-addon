@@ -1,6 +1,6 @@
 -- Run at the addon root: lua5.1 dev/test_pin_slots.lua
 local ns = {}
-for _, name in ipairs({"Data", "Compare", "Classes/Shaman", "Classes/Druid", "PlannerData", "Planner", "HitCaps"}) do
+for _, name in ipairs({"Data", "Compare", "Classes/Shaman", "Classes/Druid", "PlannerData", "HitCaps", "Pools", "Planner"}) do
     assert(loadfile(name .. ".lua"))("BiSFit", ns)
 end
 

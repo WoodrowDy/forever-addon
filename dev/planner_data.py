@@ -1,5 +1,4 @@
 """Build item EP and a bounded druid set catalog from the same upstream DB as Data.lua."""
-import itertools
 import hashlib
 import math
 from functools import lru_cache
@@ -11,8 +10,9 @@ from pathlib import Path
 
 from shard import gear_shard
 from self_buffs import BEAR_ITERATIONS, DPS_ITERATIONS
-from role_benchmarks import measure, shortlist
-from finalists import expand
+from role_benchmarks import measure
+from druid_search import candidates_for
+from finalists import expand, HIT_SETS, hit_bonus
 from talent_profiles import UPSTREAM_REVISION, reference_rank, validate_profiles
 
 root = Path(__file__).resolve().parents[1]
@@ -28,7 +28,7 @@ else:
     if marker.exists():
         if marker.read_text().strip() != UPSTREAM_REVISION:
             raise ValueError(f"Expected WoWSims {UPSTREAM_REVISION} in {marker}")
-    elif hashlib.sha256(db_bytes).hexdigest() != '08ef6cb341d93125a3e7abeb472aec715ca4e200bddc62a6d070f104c909d393':
+    elif hashlib.sha256(db_bytes).hexdigest() != 'f0c3fbb56720ca66f144abb8e6e1a04f1dc887eb45e93a114b3b69268be92504':
         raise ValueError(f"Expected the WoWSims equipment database from {UPSTREAM_REVISION}")
     validate_profiles()
 db = {i['id']: i for i in json.loads(db_bytes)['items']}
@@ -52,7 +52,6 @@ if stage in workers:
 dps_iterations = DPS_ITERATIONS
 templates = (root/'Classes/Druid.lua').read_text().split('ns.druidItemIDs = {')[1].split('\n}')[0]
 bases = [list(map(int, row.split(','))) for row in re.findall(r'\{([\d, ]+)\}', templates)]
-armor = {0, 2, 4, 5, 6, 7, 8, 9}
 # The same coefficients drive the search and the in-game base EP for every class.
 ep_config = json.loads((root/'dev/ep_weights.json').read_text())
 weights = {role: {int(stat): value for stat,value in stats.items()}
@@ -82,11 +81,17 @@ out = ['local _, ns = ...','ns.itemHit = {}','ns.itemEP = {}','ns.druidSets = {}
 audit = json.loads(subprocess.check_output(
     ['node', str(root/'dev/druid_catalog.ts'), sys.argv[1]], text=True))
 catalog = {item['id']: item for item in audit['items']}
+pools = [catalog]
+if 'preRaid' in audit:
+    pools.insert(0, {i: catalog[i] for i in audit['preRaid']})
 # Only the package writer merges catalogs. Class workers can start independently.
 if part is None:
     shaman_data = (root / 'Data.lua').read_text()
     shared = set(map(int, re.findall(r'^\[(\d+)\]=', shaman_data, re.M)))
     catalog_ids = shared | set(catalog)
+    out.append('ns.hitBonuses='+lua(HIT_SETS))
+    out.append('ns.hitSet='+lua({i:db[i]['setId'] for i in sorted(catalog_ids)
+                                if db[i].get('setId') in HIT_SETS}))
     for role,base in zip(roles,bases):
         for slot,i in enumerate(base,1):
             if i and i not in catalog:
@@ -98,7 +103,6 @@ if part is None:
         out.append(f'ns.itemHit[{i}]={hit(i)}')
     for role in weights:
         out.append('ns.itemEP.'+role+'='+lua({i:round(ep(role,i),4) for i in sorted(catalog_ids)}))
-by_type = {t:sorted(i for i,v in catalog.items() if v['type']==t) for t in range(1,15)}
 # Clusters must cover every shared unique-equipped category.
 category_types={}
 for v in catalog.values():
@@ -106,23 +110,6 @@ for v in catalog.values():
         category_types.setdefault(v['category'],set()).add(v['type'])
 if any(len(types)>1 for types in category_types.values()):
     raise ValueError("Cross-slot equipment category needs joint validation")
-
-def compatible(a,b):
-    if not b: return True
-    return not ((a==b and catalog[a]['unique']) or
-                (catalog[a]['category'] and catalog[a]['category']==catalog[b]['category']) or
-                {a,b}=={13965,13968})
-
-def pairs(group):
-    if group in (11,12):
-        return [(a,b) for a,b in itertools.combinations_with_replacement(by_type[group],2)
-                if compatible(a,b)]
-    if group==13:
-        offhands=[i for i in by_type[13] if catalog[i]['weapon']==5]
-        return [(a,b) for a in by_type[13] if catalog[a]['hand'] in (1,2,4)
-                and catalog[a]['weapon']!=5
-                for b in ([0] if catalog[a]['hand']==4 else [0,*offhands]) if compatible(a,b)]
-    return [(i,) for i in by_type[group]]
 
 # Each worker uses the same sorted candidates. Only the measurement calls are partitioned.
 def index_shard(role, n, rows):
@@ -154,57 +141,9 @@ def followup_origin(role, part, baseline):
 
 for role,base in zip(roles,bases):
     if part is not None and role != sys.argv[4]: continue
-    states = {(0,0):(0,())}
-    for group in range(1,15):
-        slot=group-1
-        pool=pairs(group)
-        # A reference item can break an EP tie only after passing the catalog rules.
-        if group==14:
-            pool.sort(key=lambda ids: ids[0]!=base[16])
-        # For identical rating and material count only the best group can win.
-        options={}
-        for group_ids in pool:
-            wrong=int(slot in armor and db[group_ids[0]].get('armorType')!=2)
-            key=(sum(hit(i) for i in group_ids),wrong)
-            score=sum(ep(role,i) for i in group_ids)
-            if key not in options or options[key][0]<score:options[key]=(score,group_ids)
-        next_states={}
-        for (h1,n1),(points,group_ids) in options.items():
-            for (h,n),(score,gear) in states.items():
-                key=(h+h1,n+n1)
-                if key not in next_states or next_states[key][0]<score+points:
-                    next_states[key]=(score+points,gear+group_ids)
-        states=next_states
-    candidates=shortlist(states)
-    if role in dps_roles:
-        pinned_sets = set(candidates)
-        targets = range(130, 171, 20) if role == "balance" else range(40, 81, 20)
-        for strict in (False, True):
-            groups = [sorted((ids for ids in pairs(g) if not strict or g-1 not in armor
-                              or db[ids[0]].get('armorType') == 2),
-                             key=lambda ids: -sum(ep(role, i) for i in ids)) for g in range(1, 15)]
-            rated = [[(ids, sum(map(hit, ids))) for ids in options] for options in groups]
-            maxima = [max(options, key=lambda x: x[1]) for options in rated]
-            for target in targets:
-                for pos, options in enumerate(rated):
-                    seen = set()
-                    free = sum(h for _, h in maxima) - maxima[pos][1]
-                    for ids, h in sorted(options, key=lambda x: max(0, target-free-x[1])):
-                        keys = {(slot, i) for slot, i in enumerate(ids) if i}
-                        if keys <= seen: continue
-                        seen.update(keys)
-                        fit = maxima.copy()
-                        fit[pos] = (ids, h)
-                        total = free + h
-                        for j, choices in enumerate(rated):
-                            if j == pos: continue
-                            rest = total - fit[j][1]
-                            fit[j] = max((o for o in choices if rest+o[1]>=target),
-                                         key=lambda o: sum(ep(role,i) for i in o[0])
-                                         - (rest+o[1]-target)*weights[role][17], default=fit[j])
-                            total = rest + fit[j][1]
-                        pinned_sets.add(tuple(i for option, _ in fit for i in option))
-        candidates = sorted(pinned_sets)
+    hit_weight = weights[role].get(17, 0)
+    candidates = sorted({gear for pool in pools
+                         for gear in candidates_for(role, pool, base[16], ep, hit, hit_weight)})
     if stage=="baseline":
         assigned = [gear for gear in candidates if gear_shard(role, gear, parts) == part]
         records=measure(checkout,helper,role,assigned,dps_iterations)
@@ -215,8 +154,12 @@ for role,base in zip(roles,bases):
     if set(metrics)!=set(candidates): raise ValueError("incomplete baseline candidates")
     if role in dps_roles:
         items = {i: {**item, 'ep': ep(role,i), 'hit': hit(i)} for i,item in catalog.items()}
-        measured_dps = {gear: result['dps'] for gear,result in metrics.items()}
-        candidates = sorted([*candidates, *expand(role, measured_dps, items)])
+        expanded = set(candidates)
+        for pool in pools:
+            measured_dps = {gear: result['dps'] for gear, result in metrics.items()
+                            if all(not i or i in pool for i in gear)}
+            expanded.update(expand(role, measured_dps, {i: items[i] for i in pool}))
+        candidates = sorted(expanded)
     if stage=="assemble":
         if role in dps_roles:
             metrics=read_parts("final",role)
@@ -253,7 +196,12 @@ for role,base in zip(roles,bases):
             continue
     print(role,len(metrics),flush=True)
     # Ship only benchmarked finalists.
-    rows=['{gear='+lua(g)+',ep='+str(round(sum(ep(role,i) for i in g),4))+',bench='+lua(metrics[g])+'}' for g in sorted(candidates,key=lambda g:(-sum(ep(role,i) for i in g),g))]
+    def gear_ep(gear):
+        bonus = hit_bonus(catalog[i]['set'] for i in gear if i)
+        return sum(ep(role, i) for i in gear) + bonus * hit_weight
+
+    rows = ['{gear='+lua(g)+',ep='+str(round(gear_ep(g),4))+',bench='+lua(metrics[g])+'}'
+            for g in sorted(candidates, key=lambda g: (-gear_ep(g), g))]
     out.append('ns.druidSets.'+role+'={\n'+',\n'.join(rows)+'\n}')
 if part is not None: sys.exit(0)
 for i in sorted(catalog_ids - shared):

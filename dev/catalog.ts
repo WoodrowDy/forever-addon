@@ -1,4 +1,4 @@
-// WoWSims proto IDs. Source allowlists deliberately exclude raids and seasonal bosses.
+// WoWSims proto IDs. The default pool contains only the pre-raid sources.
 export const armorSlots = [0, 2, 4, 5, 6, 7, 8, 9];
 const zones: Record<number, string> = {
   1583: "검은바위 첨탑",
@@ -8,6 +8,52 @@ const zones: Record<number, string> = {
   2557: "혈투의 전장",
   2100: "마라우돈",
 };
+const raidZones: Record<number, string> = {
+  16597: "하이잘 정상",
+  16871: "지하 심굴",
+  2159: "오닉시아의 둥지",
+};
+// Boss tables in SOURCES.md supply missing locations only. Item stats always come from WoWSims.
+const supplementalDrops: Record<string, number[]> = {
+  "오닉시아의 둥지 · 오닉시아": [228162, 228166, 278548, 278550, 278551, 278552, 278553],
+  "하이잘 정상 · Gharalis the Abyssal": [
+    278228, 278428, 278430, 278431, 278433, 278434, 278435, 278436, 278438, 278440,
+    278442, 279491, 279492, 280206,
+  ],
+  "하이잘 정상 · The Wild King": [278477, 278488, 280205, 280209, 280210, 280213],
+  "하이잘 정상 · Nythus the Dreambound": [278395, 278441, 278448, 278461],
+  "하이잘 정상 · Council of Thorns": [278408, 278455, 278458, 278506],
+  "하이잘 정상 · Tracker Stillwind": [278502],
+  "하이잘 정상 · Sylvestris Dusksong": [278499],
+  "하이잘 정상 · Time-Lost Battalion": [278498],
+  "하이잘 정상 · Kathris": [278463],
+  "하이잘 정상 · Elder Minderel": [278323],
+  "하이잘 정상 · Anara Chillwind": [278308],
+};
+const raidFallback = new Map<number, string>();
+for (const [source, ids] of Object.entries(supplementalDrops)) {
+  for (const id of ids) raidFallback.set(id, source);
+}
+
+function raidSource(item: any, classID: 7 | 11, npc: Map<number, string>) {
+  const sources = item.sources ?? [];
+  const drop = sources.find((s: any) => s.drop && !s.drop.faction && raidZones[s.drop.zoneId])?.drop;
+  if (drop) {
+    const zone = raidZones[drop.zoneId];
+    const name = npc.get(drop.npcId) || drop.otherName;
+    if (name === "Trash") return zone + " · 일반 몬스터";
+    return name ? zone + " · " + name : zone;
+  }
+  if (sources.length) return;
+
+  // Crafted ilvl 60 pieces share these set IDs but require cross-slot equip limits.
+  const sets = classID === 7 ? [2109, 2110, 2111] : [2112, 2113, 2114, 2115];
+  if (sets.includes(item.setId) && item.classAllowlist?.includes(classID) &&
+      !item.limitCategory && item.scalingOptions["0"].ilvl >= 68) {
+    return "T1 토큰 교환 · " + (classID === 7 ? "Harbinger" : "Warden");
+  }
+  return raidFallback.get(item.id);
+}
 const bosses = new Set([
   9196, 9217, 9218, 9219, 9236, 9237, 9568, 9596, 9718, 9736, 9816, 10220,
   10264, 10268, 10339, 10363, 10376, 10429, 10430, 10509, 10584, 10596, 10899,
@@ -100,7 +146,13 @@ export type Item = {
   rep: boolean;
   unique: boolean;
 };
-export function catalog(db: any, classID: 7 | 11 = 7, excluded = new Map<number,string>()): Item[] {
+export function catalog(
+  db: any,
+  classID: 7 | 11 = 7,
+  excluded = new Map<number, string>(),
+  pool = process.env.BISFIT_POOL ?? "preraid",
+): Item[] {
+  if (pool !== "preraid" && pool !== "raid") throw Error("Unknown equipment pool: " + pool);
   const npc = new Map<number, string>(
     db.npcs.map((x: any) => [x.id, x.name.trim()]),
   );
@@ -119,7 +171,8 @@ export function catalog(db: any, classID: 7 | 11 = 7, excluded = new Map<number,
       : x.requiredProfession ? "착용 전문기술 제한"
       : x.classAllowlist && !x.classAllowlist.includes(classID) ? "직업 전용"
       : x.type === 14 && x.rangedWeaponType !== (classID === 7 ? 8 : 6) ? "성물 종류"
-      : x.type === 13 && !(classID === 7 ? [1,2,3,4,5,7,8] : [2,3,4,5,8]).includes(x.weaponType) ? "무기 종류"
+      : x.type === 13 && !(classID === 7 ? [1,2,3,4,5,7,8] : [2,3,4,5,6,8]).includes(x.weaponType) ? "무기 종류"
+      : x.type === 13 && x.handType === 3 && ![5, 7].includes(x.weaponType) ? "쌍수 전용 무기"
       : "";
     if (reject) { excluded.set(x.id,reject); continue; }
     const sources = x.sources ?? [];
@@ -128,7 +181,7 @@ export function catalog(db: any, classID: 7 | 11 = 7, excluded = new Map<number,
       .filter(
         (d: any) => d && !d.faction && zones[d.zoneId] && bosses.has(d.npcId),
       );
-    let source = extra[x.id],
+    let source: string | undefined = extra[x.id],
       rep = [19323, 19325, 19315].includes(x.id);
     if (x.id >= 227001 && x.id <= 227024 && x.setId === 1679) {
       const stage = (
@@ -166,6 +219,7 @@ export function catalog(db: any, classID: 7 | 11 = 7, excluded = new Map<number,
         sources.some((s:any) => [230317,230319].includes(s.soldBy?.npcId))) {
       source = "T0.5 연퀘 · 델리아나 / 모크바르";
     }
+    if (!source && pool === "raid") source = raidSource(x, classID, npc);
     if (!source) { excluded.set(x.id,"등록 획득처 미확인"); continue; }
     result.push({
       id: x.id,
@@ -214,8 +268,14 @@ export function validateGear(gear: number[], byId: Map<number, Item>): void {
   }
   if (ids.has(13965) && ids.has(13968))
     throw Error("Conflicting quest rewards");
-  if ((byId.get(gear[14])!.hand === 4) !== (gear[15] === 0))
+  const main = byId.get(gear[14])!;
+  if (![1, 2, 4].includes(main.hand) || [5, 7].includes(main.weapon))
+    throw Error("Invalid Shaman main hand");
+  if ((main.hand === 4) !== (gear[15] === 0))
     throw Error("Invalid weapon layout");
-  if (gear[15] && ![5, 7].includes(byId.get(gear[15])!.weapon))
-    throw Error("Invalid Shaman off-hand");
+  if (gear[15]) {
+    const off = byId.get(gear[15])!;
+    if (off.hand !== 3 || ![5, 7].includes(off.weapon))
+      throw Error("Invalid Shaman off-hand");
+  }
 }

@@ -1,5 +1,5 @@
 local _,ns=...
-local frame,role,classIndex,settings,redraw
+local frame,role,classIndex,settings,gearProfile,redraw
 local selectors,rows={},{}
 local db,defaultTarget,rankSource
 local width,height=1110,810
@@ -24,8 +24,8 @@ local previews={}
 local picker
 local activeRank
 local function sideQuery(side)
-    return {target=settings.target or defaultTarget, rank=activeRank, pins=settings.pins[side],
-            pin=settings.legacyPins and settings.legacyPins[side],
+    return {target=settings.target or defaultTarget, rank=activeRank, pins=gearProfile.pins[side],
+            pin=gearProfile.legacyPins and gearProfile.legacyPins[side],
             noRep=settings.noRep,noTier=settings.noTier,prefer=false}
 end
 local displayed={}
@@ -46,13 +46,13 @@ local function customKey(side,p)
     return table.concat(parts,"/")
 end
 local function changeLock(side,slot,id)
-    local pins=settings.pins[side] or {}
+    local pins=gearProfile.pins[side] or {}
     if slot then
         if pins[slot] then pins[slot]=nil else pins[slot]=id end
-        settings.pins[side]=next(pins) and pins or nil
+        gearProfile.pins[side]=next(pins) and pins or nil
     else
-        settings.pins[side]=nil
-        if settings.legacyPins then settings.legacyPins[side]=nil end
+        gearProfile.pins[side]=nil
+        if gearProfile.legacyPins then gearProfile.legacyPins[side]=nil end
     end
     previews[side]=nil
     redraw(side)
@@ -61,7 +61,7 @@ local function calculateLocked()
     for side=1,2 do
         local p=sideQuery(side)
         if p.pins or p.pin then
-            if settings.custom then settings.custom[customKey(side,p)]=nil end
+            if gearProfile.custom then gearProfile.custom[customKey(side,p)]=nil end
             previews[side]=nil
         end
     end
@@ -71,7 +71,7 @@ local function openPicker(slot,side,custom)
     local c=ns.classes[classIndex]
     local p=sideQuery(side)
     local key=customKey(side,p)
-    settings.custom=settings.custom or {}
+    gearProfile.custom=gearProfile.custom or {}
     local gear=displayed[side] and displayed[side].row.gear
     local ids,deltas,spellDeltas={},{},{}
     if gear then
@@ -123,7 +123,7 @@ local function openPicker(slot,side,custom)
         picker.prevSlot=button(picker,12,390,82,"이전 부위",function() openPicker((picker.slot+15)%17+1,picker.side,true) end)
         picker.nextSlot=button(picker,315,390,82,"다음 부위",function() openPicker(picker.slot%17+1,picker.side,true) end)
         picker.reset=button(picker,128,390,150,"추천 세트로 초기화",function()
-            settings.custom[picker.key]=nil
+            gearProfile.custom[picker.key]=nil
             previews[picker.side]=nil
             redraw()
             openPicker(picker.slot,picker.side,true)
@@ -132,7 +132,7 @@ local function openPicker(slot,side,custom)
         for i=1,10 do
             local b=button(picker,12,36+(i-1)*27,696,"",function(self)
                 if picker.custom then
-                    settings.custom[picker.key]=ns.replacementGear(ns.classes[classIndex],picker.gear,picker.slot,self.id)
+                    gearProfile.custom[picker.key]=ns.replacementGear(ns.classes[classIndex],picker.gear,picker.slot,self.id)
                     previews[picker.side]=nil
                     redraw()
                     openPicker(picker.slot,picker.side,true)
@@ -228,13 +228,19 @@ local function profile()
             end
         end
     end
-    return p
+    -- Keep existing locks and custom equipment in the pre-raid profile.
+    -- Both pools use the same talent, target and filter settings.
+    if ns.pool=="raid" then
+        p.raid=p.raid or {pins={}}
+        return p,p.raid
+    end
+    return p,p
 end
 local function selectRole(key)
     previews={}
     role=key
     db.lastRole[classIndex]=key
-    settings=profile()
+    settings,gearProfile=profile()
     if classIndex==1 and settings.noRep==nil then
         settings.noRep=db.noRep==true;settings.noTier=db.noTier==true
     end
@@ -252,6 +258,10 @@ local function selectRole(key)
     frame.bonus:SetText(activeRank and tostring(activeRank) or "")
     frame.target:SetText(tostring(settings.target or defaultTarget or 0))
     redraw()
+end
+local function selectPool(pool)
+    db.pool=ns.selectPool(pool)
+    selectRole(role)
 end
 local function selectClass(index)
     classIndex=index
@@ -288,13 +298,21 @@ local function build()
     table.insert(UISpecialFrames,"BiSFitPlanner")
     text(frame,16,16,"BiSFit")
     for i,c in ipairs(ns.classes) do button(frame,148+(i-1)*104,8,100,c.name,function() selectClass(i) end) end
+    if ns.raid then
+        text(frame,405,16,"장비 범위")
+        frame.preraid=button(frame,475,8,110,"프리레이드",function() selectPool("preraid") end)
+        frame.raid=button(frame,588,8,110,"공격대 포함",function() selectPool("raid") end)
+        local function poolTip() return "장비 범위별로 고정과 커스텀 세트를 따로 저장합니다." end
+        tip(frame.preraid,poolTip)
+        tip(frame.raid,poolTip)
+    end
     local details=button(frame,958,8,94,"계산 기준 ⓘ",function() end)
     tip(details,function() return frame.criteria end)
     button(frame,1060,8,38,"×",function() frame:Hide() end)
     for i=1,4 do selectors[i]=button(frame,16+(i-1)*109,42,105,"",function(self) selectRole(self.key) end) end
     for side=1,2 do
         button(frame,475+(side-1)*113,42,110,side==1 and "왼쪽 고정 해제" or "오른쪽 고정 해제",function()
-            if settings.pins[side] or (settings.legacyPins and settings.legacyPins[side]) then changeLock(side) end
+            if gearProfile.pins[side] or (gearProfile.legacyPins and gearProfile.legacyPins[side]) then changeLock(side) end
         end)
     end
     frame.calculate=button(frame,890,42,148,"고정 장비로 계산",calculateLocked)
@@ -373,12 +391,12 @@ local function build()
     frame.footer=text(frame,16,784)
     frame.summary=text(frame,685,142)
     frame.summary:SetWidth(405);frame.summary:SetJustifyH("LEFT")
-    text(frame,685,198,"장비 기본 능력치")
+    text(frame,685,198,"장비 능력치")
     frame.statHeaders={text(frame,836,198),text(frame,929,198,"혼합"),text(frame,1026,198,"차이")}
     frame.statRows={}
     for index,field in ipairs(statFields) do
         local y=224+(index-1)*22
-        text(frame,685,y,field[2])
+        text(frame,685,y,field[1]==17 and ns.hitBonuses and "적중 평점 (세트 포함)" or field[2])
         frame.statRows[index]={text(frame,836,y),text(frame,929,y),text(frame,1026,y)}
     end
     text(frame,685,401,"계산 기준")
@@ -389,6 +407,10 @@ end
 redraw=function(preserveSide)
     local c=ns.classes[classIndex]
     local limit=ns.roles[role][2]
+    if ns.raid then
+        if ns.pool=="raid" then frame.raid:Disable();frame.preraid:Enable()
+        else frame.preraid:Disable();frame.raid:Enable() end
+    end
     for _,widget in ipairs({frame.target,frame.apply,frame.goalLabel}) do
         if limit then widget:Show() else widget:Hide() end
     end
@@ -413,16 +435,21 @@ redraw=function(preserveSide)
     else
         frame.restore:Hide()
     end
-    local left,unused,leftCount=ns.plan(c,role,query)
-    local _,right,_,rightCount=ns.plan(c,role,sideQuery(2))
+    -- The columns share all search conditions until a slot is pinned.
+    local left,right,leftCount,rightCount=ns.plan(c,role,query)
+    local mixedQuery=sideQuery(2)
+    if query.pins or query.pin or mixedQuery.pins or mixedQuery.pin then
+        local _
+        _,right,_,rightCount=ns.plan(c,role,mixedQuery)
+    end
     local function visibleSet(side,recommended)
         local p=sideQuery(side)
         local key=customKey(side,p)
-        local custom=settings.custom
+        local custom=gearProfile.custom
         local previous=displayed[side]
         if preserveSide==side and previous then
-            settings.custom=custom or {}
-            custom=settings.custom
+            gearProfile.custom=custom or {}
+            custom=gearProfile.custom
             local gear=previous.row.gear
             if previous.custom or not recommended or table.concat(gear,",")~=table.concat(recommended.row.gear,",") then
                 custom[key]={unpack(gear)}
@@ -431,13 +458,13 @@ redraw=function(preserveSide)
             end
         end
         local gear=previews[side] or custom and custom[key]
-        local result=gear and ns.customResult(c,role,p,gear) or recommended
+        local result=gear and ns.customResult(c,role,p,gear,side==1) or recommended
         -- Very early saves stored just an item ID. Resolve paired slots from the displayed set.
         if p.pin and result then
             for slot,id in ipairs(result.row.gear) do
                 if id==p.pin then
-                    settings.pins[side]={[slot]=id}
-                    settings.legacyPins[side]=nil
+                    gearProfile.pins[side]={[slot]=id}
+                    gearProfile.legacyPins[side]=nil
                     if custom and custom[key] then
                         custom[customKey(side,sideQuery(side))]=custom[key]
                         custom[key]=nil
@@ -449,7 +476,7 @@ redraw=function(preserveSide)
         return result
     end
     left,right=visibleSet(1,left),visibleSet(2,right)
-    if next(settings.pins) or (settings.legacyPins and next(settings.legacyPins)) then
+    if next(gearProfile.pins) or (gearProfile.legacyPins and next(gearProfile.legacyPins)) then
         frame.calculate:Enable()
     else frame.calculate:Disable() end
     local pureMax=limit and ns.maxGearHit(role,query,true)
@@ -465,7 +492,7 @@ redraw=function(preserveSide)
         (" · "..source.." · 장비 목표 "..tostring(query.target).."%"..(settings.target and " (직접 설정)" or "")) or ""))
 
     for side=1,2 do
-        local pins=settings.pins[side] or {}
+        local pins=gearProfile.pins[side] or {}
         local count=sideQuery(side).pin and 1 or 0
         for _ in pairs(pins) do count=count+1 end
         local r=left
@@ -543,8 +570,12 @@ redraw=function(preserveSide)
         for side,result in ipairs({left or false,right or false}) do
             if result then
                 local sum=0
-                for _,id in ipairs(result.row.gear) do
-                    sum=sum+((ns.gearStats[id] or {})[field[1]] or 0)
+                if field[1]==17 then
+                    sum=ns.gearHitRating(result.row.gear)
+                else
+                    for _,id in ipairs(result.row.gear) do
+                        sum=sum+((ns.gearStats[id] or {})[field[1]] or 0)
+                    end
                 end
                 totals[side]=sum
             end
@@ -628,6 +659,7 @@ SlashCmdList.BISFITPLAN=function()
     if frame and frame:IsShown() then frame:Hide();return end
     BiSFitCharacter=BiSFitCharacter or {}
     db=BiSFitCharacter
+    ns.selectPool(db.pool)
     if not db.profiles then
         db.profiles={}
         if db.spec and db.pin then db.profiles[db.spec]={pin=db.pin,pinSlot=db.pinSlot} end

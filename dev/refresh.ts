@@ -23,7 +23,12 @@ const {upstreamRevision, measurementProfile, iterations, builds, referenceRanks,
   JSON.parse(execFileSync("python3", [path.join(root, "dev/self_buffs.py"), checkout], {encoding: "utf8"}));
 if (revision !== upstreamRevision)
   throw Error(`Measurement profile ${measurementProfile} requires WoWSims ${upstreamRevision}, received ${revision}`);
-const items = catalog(json("assets/database/db.json"));
+const db = json("assets/database/db.json");
+const items = catalog(db);
+// Shortlist both scopes independently. A shared gear tuple only enters one worker.
+const pools = process.env.BISFIT_POOL === "raid"
+  ? [catalog(db, 7, new Map(), "preraid"), items]
+  : [items];
 const byId = new Map(items.map((i) => [i.id, i]));
 // Reuse the exact search profile for independent confirmation of close finalists.
 if (process.argv[5] === "--confirm") {
@@ -60,7 +65,8 @@ const role = process.argv[6] as Spec;
 if (roleMode && !specs.includes(role)) throw Error("Unknown shaman specialization: " + role);
 const activeSpecs = roleMode ? [role] : specs;
 const records: { spec: Spec; gear: number[] }[] = activeSpecs.flatMap((spec) =>
-  search(items, spec).map((gear) => ({ spec, gear })),
+  [...new Map(pools.flatMap(pool => search(pool, spec)).map(gear => [gear.join(), gear])).values()]
+    .map(gear => ({ spec, gear })),
 );
 console.log(
   "Catalog:",
@@ -73,6 +79,7 @@ console.log(
 const bundle: any = {
   date: new Date().toISOString().slice(0, 10),
   measurementProfile,
+  pool: process.env.BISFIT_POOL ?? "preraid",
   revision,
   iterations,
   builds,
@@ -263,26 +270,30 @@ async function measureFollowups() {
       .slice()
       .sort((a: any, b: any) => b.perf - a.perf);
     const known = new Set(prior.map((r: any) => r.gear.join(",")));
-    for (const mail of [true, false])
-      for (const noRep of [true, false])
-        for (const noTier of [true, false]) {
-          const finalists = prior
-            .filter(
-              (r: any) =>
-                (!mail || r.mail) && (!noRep || !r.rep) && (!noTier || !r.tier),
-            )
-            .slice(0, 8);
-          for (const base of finalists.slice(0, 2))
-            for (const donor of finalists)
-              for (const slots of blocks) {
-                const gear = base.gear.slice();
-                for (const i of slots) gear[i] = donor.gear[i];
-                const key = gear.join(",");
-                if (known.has(key)) continue;
-                known.add(key);
-                followups.push({ spec, gear });
-              }
-        }
+    for (const pool of pools) {
+      const allowed = new Set(pool.map(item => item.id));
+      const eligible = prior.filter((r: any) => r.gear.every((id: number) => !id || allowed.has(id)));
+      for (const mail of [true, false])
+        for (const noRep of [true, false])
+          for (const noTier of [true, false]) {
+            const finalists = eligible
+              .filter(
+                (r: any) =>
+                  (!mail || r.mail) && (!noRep || !r.rep) && (!noTier || !r.tier),
+              )
+              .slice(0, 8);
+            for (const base of finalists.slice(0, 2))
+              for (const donor of finalists)
+                for (const slots of blocks) {
+                  const gear = base.gear.slice();
+                  for (const i of slots) gear[i] = donor.gear[i];
+                  const key = gear.join(",");
+                  if (known.has(key)) continue;
+                  known.add(key);
+                  followups.push({ spec, gear });
+                }
+          }
+    }
   }
   // The benchmark gives several relics equal direct healing. Include the Water Shield relic for tie-breaking.
   const healing = [...records, ...followups].filter(
@@ -322,18 +333,29 @@ async function measureFollowups() {
   records.push(...references);
   for (const spec of activeSpecs) {
     if (spec === "restoration") continue;
-    const measured = bundle.sets[spec].map((row: any) => [row.gear, row.dps]);
-    const pool = items.map(item => ({
-      id: item.id, armor: item.armor, type: item.type, set: item.set, unique: item.unique,
-      category: item.category, ep: itemEP(item, spec), hit: item.rating[17] ?? 0,
-    }));
-    const gears: number[][] = JSON.parse(execFileSync("python3", [path.join(root, "dev/finalists.py")], {
-      input: JSON.stringify({role: spec, measured, items: pool}), encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
-    }));
-    const additions = gears.map(gear => ({spec, gear}));
-    await evaluate(additions);
-    records.push(...additions);
+    const additions = new Map<string, number[]>();
+    const existing = new Set(bundle.sets[spec].map((row: any) => row.gear.join()));
+    for (const pool of pools) {
+      const allowed = new Set(pool.map(item => item.id));
+      const measured = bundle.sets[spec]
+        .filter((row: any) => row.gear.every((id: number) => !id || allowed.has(id)))
+        .map((row: any) => [row.gear, row.dps]);
+      const candidates = pool.map(item => ({
+        id: item.id, armor: item.armor, type: item.type, set: item.set, unique: item.unique,
+        category: item.category, ep: itemEP(item, spec), hit: item.rating[17] ?? 0,
+      }));
+      const gears: number[][] = JSON.parse(execFileSync("python3", [path.join(root, "dev/finalists.py")], {
+        input: JSON.stringify({role: spec, measured, items: candidates}), encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+      }));
+      for (const gear of gears) {
+        const key = gear.join();
+        if (!existing.has(key)) additions.set(key, gear);
+      }
+    }
+    const extra = Array.from(additions.values(), gear => ({spec, gear}));
+    await evaluate(extra);
+    records.push(...extra);
   }
   for (const spec of activeSpecs) {
     bundle.sets[spec].sort(
@@ -357,15 +379,9 @@ async function measureFollowups() {
 }
 
 function writeBundle() {
-  const used = new Set<number>();
-  for (const spec of specs) {
-    for (const row of bundle.sets[spec]) {
-      for (const id of row.gear) used.add(id);
-    }
-  }
-  used.delete(0);
-  for (const id of used) {
-    const x = byId.get(id)!;
+  // The custom picker needs item stats even if no finalist wears the item.
+  for (const x of items) {
+    const id = x.id;
     bundle.items[id] = [x.name, x.source, x.armor, x.quality, x.icon];
   }
   const data = "local _, ns = ...\nns.data = " + toLua(bundle) + "\n";
@@ -375,8 +391,8 @@ function writeBundle() {
     "Wrote Data.lua",
     data.length,
     "characters,",
-    used.size,
-    "items in compared sets.",
+    items.length,
+    "catalog items.",
   );
 }
 

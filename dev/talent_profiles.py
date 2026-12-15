@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-UPSTREAM_REVISION = "694f13b3920baf8084ceea7947a86520f9c90bbe"
+UPSTREAM_REVISION = "18192025abbbbe83425f7c38a23772078621490f"
 REFERENCE = Path(__file__).resolve().parent / "reference"
 
 # Each family's maximum-hit build and a utility talent to receive unused hit points.

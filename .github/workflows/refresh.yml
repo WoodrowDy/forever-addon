@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
 env:
+  BISFIT_POOL: raid
   BISFIT_SIM_CACHE: .sim-cache
   BISFIT_SIM_STATS: .sim-counts.tsv
 jobs:
@@ -31,8 +32,8 @@ jobs:
           REVISION: ${{ steps.engine.outputs.revision }}
           CONFIG: >-
             ${{ hashFiles('dev/reference/**', 'dev/*.py', 'dev/*.ts', 'dev/*.lua', 'dev/*.json', 'dev/measure.go',
-                '!dev/test*', 'Compare.lua', 'Planner.lua', 'Classes/**', '.github/actions/build-measure/**') }}
-        run: echo "key=bisfit-verified-v3-$REVISION-$CONFIG" >> "$GITHUB_OUTPUT"
+                '!dev/test*', 'Pools.lua', 'Compare.lua', 'Planner.lua', 'Classes/**', '.github/actions/build-measure/**') }}
+        run: echo "key=bisfit-verified-v4-$REVISION-$CONFIG" >> "$GITHUB_OUTPUT"
       - id: probe
         uses: actions/cache/restore@v4
         with:
@@ -109,6 +110,8 @@ jobs:
         with:
           name: simulation-inputs
       - run: chmod +x measure
+      - name: 프리레이드 및 공격대 장비 확인
+        run: node dev/test_raid_catalog.ts upstream/assets/database/db.json
       - name: 주술사 전문화별 결과 받기
         uses: actions/download-artifact@v4
         with:
@@ -184,6 +187,8 @@ jobs:
           sudo apt-get install -y lua5.1
           lua5.1 dev/test.lua
           lua5.1 dev/test_pin_slots.lua
+          lua5.1 dev/test_raid_ui.lua
+          lua5.1 dev/test_pools.lua
           python3 dev/package.py
       - if: needs.prepare.outputs.hit != 'true'
         run: |

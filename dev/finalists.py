@@ -1,5 +1,6 @@
 """Expand measured DPS leaders by the same rule for both classes (rating units)."""
-from collections import defaultdict
+from collections import Counter, defaultdict
+from pathlib import Path
 import json
 import sys
 
@@ -9,10 +10,25 @@ HIT_TARGETS = {"enhancement": (30, 80), "elemental": (120, 170),
                "balance": (130, 170), "cat": (40, 80)}
 
 
+# Set ID -> (pieces required, additional hit rating). 10 rating = 1 percentage point.
+HIT_SETS = {int(k): tuple(v) for k, v in json.loads(
+    Path(__file__).with_name("hit_sets.json").read_text()).items()}
+
+
+def hit_bonus(sets):
+    counts = Counter(sets)
+    return sum(bonus for key, (pieces, bonus) in HIT_SETS.items() if counts[key] >= pieces)
+
+
+def equipment_hit(gear, items):
+    bonus = hit_bonus(items[i]["set"] for i in gear if i)
+    return sum(items[i]["hit"] for i in gear if i) + bonus
+
+
 def expand(role, measured, items):
     """Return new legal gear tuples only; measured maps gear tuples to baseline DPS."""
     material = 3 if role in ("elemental", "enhancement") else 2
-    hit = {gear: sum(items[i]["hit"] for i in gear if i) for gear in measured}
+    hit = {gear: equipment_hit(gear, items) for gear in measured}
     seen = set(measured)
 
     def add(gear):

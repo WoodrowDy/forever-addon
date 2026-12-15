@@ -35,6 +35,7 @@ concurrency:
   group: bisfit-selected-${{ github.ref }}-${{ inputs.role }}
   queue: max
 env:
+  BISFIT_POOL: raid
   BISFIT_SIM_CACHE: .sim-cache
 jobs:
   measure:

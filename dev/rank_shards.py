@@ -11,7 +11,7 @@ from shard import gear_shard
 from talent_profiles import DPS_RANK_LIMITS, UPSTREAM_REVISION, reference_rank, talents_for
 
 DPS_ROLES = ('enhancement', 'elemental')
-ROLE_PARTS = 8
+ROLE_PARTS = 16
 BUNDLE_PARTS = 16
 
 

@@ -24,6 +24,7 @@ jobs:
         run: |
           lua5.1 dev/test.lua
           lua5.1 dev/test_pin_slots.lua
+          lua5.1 dev/test_raid_ui.lua
       - name: 대표 특성 빌드 검사
         run: python3 dev/test_talent_profiles.py
       - name: 자체 버프 조건 검사
@@ -33,6 +34,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: 공격대 장비와 세트 적중 검사
+        run: |
+          node dev/test_raid_catalog.ts
+          node dev/test_raid_hit.ts
       - name: 주술사 기본 측정 결과 취합 검사
         run: node dev/test_base_shards.ts
       - name: 적중 특성별 측정 결과 취합 검사

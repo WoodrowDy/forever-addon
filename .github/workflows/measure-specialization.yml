@@ -20,6 +20,7 @@ on:
 permissions:
   contents: read
 env:
+  BISFIT_POOL: raid
   BISFIT_SIM_CACHE: .sim-cache
   BISFIT_SIM_STATS: .sim-counts.tsv
   CLASS_ID: ${{ inputs.class_id }}
@@ -115,8 +116,10 @@ jobs:
 
   hit_ranks:
     name: >-
-      ${{ inputs.is_dps && format('적중 특성별 측정 · {0} (분할 {1}/8)',
-          inputs.class_id == 'shaman' && '0~5점' || '0~2점', fromJSON('[1,2,3,4,5,6,7,8]')[matrix.part]) ||
+      ${{ inputs.is_dps && format('적중 특성별 측정 · {0} (분할 {1}/{2})',
+          inputs.class_id == 'shaman' && '0~5점' || '0~2점',
+          fromJSON('[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]')[matrix.part],
+          inputs.class_id == 'shaman' && 16 || 8) ||
           '적중 특성별 측정 · 고정 빌드' }}
     needs: followup
     if: inputs.is_dps
@@ -125,7 +128,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
+        part: ${{ fromJSON(inputs.class_id == 'shaman' && '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]' || '[0,1,2,3,4,5,6,7]') }}
     env:
       PART: ${{ matrix.part }}
       RESULT: ${{ inputs.class_id == 'shaman' && format('rank-{0}-{1}', inputs.role, matrix.part) || format('final-{0}-{1}', inputs.role, matrix.part) }}

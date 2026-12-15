@@ -47,9 +47,10 @@ runs:
           shaman/baseline)  previous="shaman-base-$PART" ;;
           shaman/followup)  previous="shaman-followups" ;;
           shaman/ranks)
-            # The former 16-way hash placed these gear sets on two workers.
-            previous="rank-$PART"
-            previous_other="rank-$((PART + 8))"
+            # Splitting an old modulo-eight bucket preserves its cached requests.
+            bucket="role-$ROLE-ranks16-$PART"
+            previous="role-$ROLE-ranks-$((PART % 8))"
+            previous_other="rank-$PART"
             ;;
           *) exit 1 ;;
         esac

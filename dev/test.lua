@@ -2,6 +2,8 @@
 local ns={}
 local function loadAddon(name) assert(loadfile(name..".lua"))("BiSFit",ns) end
 loadAddon("Data");loadAddon("Compare")
+loadAddon("Classes/Shaman");loadAddon("Classes/Druid")
+loadAddon("PlannerData");loadAddon("HitCaps");loadAddon("ConfirmedDPS");loadAddon("Pools")
 local d=ns.data
 assert(d.items[277117][2]:find("그리즐"));assert(d.items[11726][2]:find("고로쉬"))
 local referenceFound = false
@@ -82,9 +84,7 @@ CreateFrame=new;UISpecialFrames={};SlashCmdList={};UIParent=new("Frame");GameToo
 C_Timer={After=function(_,f) f() end}
 GetBuildInfo=function() return "1.60.1","test" end
 if not unpack then unpack=table.unpack end
-loadAddon("Classes/Shaman");loadAddon("Classes/Druid")
 C_Item={GetItemIconByID=function(id) return id end}
-loadAddon("PlannerData");loadAddon("HitCaps");loadAddon("ConfirmedDPS")
 assert(ns.druidIterations.dps == d.iterations and ns.druidIterations.bear > 0)
 loadAddon("Planner");loadAddon("PlannerWindow")
 function methods:GetText() return self.text end
@@ -103,8 +103,7 @@ local old=ns.druidSets.cat
 local leather,mixed=ns.plan(ns.classes[2],"cat",{target=100})
 local preferred=ns.plan(ns.classes[2],"cat",{target=mixed.hit,prefer=true})
 for _,row in ipairs(old) do
-    local rating,other=0,0
-    for _,id in ipairs(row.gear) do rating=rating+(ns.itemHit[id] or 0) end
+    local rating,other=ns.gearHitRating(row.gear),0
     for _,slot in ipairs(armor) do if ns.data.items[row.gear[slot]][3]~=2 then other=other+1 end end
     if rating/10>=mixed.hit then assert(other>=preferred.other) end
 end
@@ -271,8 +270,7 @@ gearButton.hooks.OnClick(gearButton,"LeftButton")
 plannerClick("커스텀 · 전체 EP 순위")
 local picked
 for _,entry in ipairs(nodes) do
-    if rawget(entry,"id") and entry:IsShown() and entry.id~=before
-        and not ns.plan(ns.classes[2],"balance",{rank=2,target=12,pins={[1]=entry.id,[5]=chest.item}}) then
+    if rawget(entry,"id") and entry:IsShown() and entry.id~=before then
         assert(entry:GetText():find("교체 후 적중",1,true) and entry:GetText():find("ΔDPS",1,true)
             and entry:GetText():find("ΔEP",1,true))
         picked=entry.id
@@ -288,14 +286,24 @@ plannerClick("야성 · 곰");plannerClick("조화")
 assert(visibleGear()==customGear,"switching specialization discarded the locked custom gear")
 plannerClick("왼쪽 고정 해제")
 assert(visibleGear()==customGear,"clearing a lock discarded custom gear")
--- The replacement head and the recommended chest have no shared measured leather set.
+-- Make the missing-pair case deterministic even when the refreshed dataset
+-- measures every head visible on the first picker page with this chest.
 local chestId=chest.item
+local allBalance=ns.druidSets.balance
+ns.druidSets.balance={}
+for _,row in ipairs(allBalance) do
+    if row.gear[1]~=picked or row.gear[5]~=chestId then
+        table.insert(ns.druidSets.balance,row)
+    end
+end
+assert(not ns.plan(ns.classes[2],"balance",{rank=2,target=12,pins={[1]=picked,[5]=chestId}}))
 gearButton.hooks.OnClick(gearButton,"RightButton")
 chest.hooks.OnClick(chest,"RightButton")
 plannerClick("고정 장비로 계산")
 assert(BiSFitPlanner.status[1]:GetText():find("없",1,true),"no measured set should match these locks")
 assert(gearButton.item==picked and chest.item==chestId and balancePins[1][1]==picked and balancePins[1][5]==chestId,
     "an unsuccessful calculation must leave both locked items available to unlock")
+ns.druidSets.balance=allBalance
 gearButton.hooks.OnClick(gearButton,"RightButton")
 assert(not balancePins[1][1] and balancePins[1][5]==chestId)
 plannerClick("고정 장비로 계산")
@@ -448,8 +456,7 @@ for _,noRep in ipairs({true,false}) do
         local found={}
         for _,r in ipairs(ns.planRows("enhancement")) do
             if r.ranks and r.ranks[6] and not (noRep and r.rep) and not (noTier and r.tier) then
-                local hit=0
-                for _,id in ipairs(r.gear) do hit=hit+(ns.itemHit[id] or 0) end
+                local hit=ns.gearHitRating(r.gear)
                 if hit>=30 and hit<40 then found[r.mail]=true end
             end
         end

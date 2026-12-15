@@ -1,4 +1,20 @@
 local _, ns = ...
+-- Legacy packages have a single dataset. Switch the generated tables together
+-- so the item picker, hit ceilings and measurements always describe one pool.
+local preraid
+ns.pool="preraid"
+function ns.selectPool(pool)
+    if not ns.raid then return ns.pool end
+    if not preraid then
+        preraid={}
+        for key in pairs(ns.raid) do preraid[key]=ns[key] end
+    end
+    ns.pool=pool=="raid" and "raid" or "preraid"
+    local source=ns.pool=="raid" and ns.raid or preraid
+    for key in pairs(ns.raid) do ns[key]=source[key] end
+    return ns.pool
+end
+
 local armorSlots = {1,3,5,6,7,8,9,10}
 local armorNames={"천","가죽","사슬","판금"}
 function ns.slotItemName(slot,id)
@@ -25,13 +41,25 @@ function ns.planRows(role)
     return ns.data.sets[role] or ns.druidSets[role]
 end
 -- All equipment hit values are rating points (10 rating = one percentage point).
-function ns.gearHitRating(gear)
-    local hit=0
-    for _,id in ipairs(gear) do hit=hit+(ns.itemHit[id] or 0) end
-    return hit
+local function equipmentHit(gear)
+    local hit,bonus,counts=0,0
+    local hitSet=ns.hitBonuses and ns.hitSet
+    for _,id in ipairs(gear) do
+        hit=hit+(ns.itemHit[id] or 0)
+        local set=hitSet and hitSet[id]
+        if set then
+            counts=counts or {}
+            counts[set]=(counts[set] or 0)+1
+            local rule=ns.hitBonuses[set]
+            if rule and counts[set]==rule[1] then bonus=bonus+rule[2] end
+        end
+    end
+    return hit+bonus,bonus
 end
--- Item EP already includes all hit. Remove only the portion exceeding this
--- equipment goal. This score ranks swaps; it does not model attack outcomes.
+function ns.gearHitRating(gear)
+    return (equipmentHit(gear))
+end
+-- Item EP includes the printed hit. Add the set bonus before capping both.
 function ns.gearEP(role,gear,target)
     local base=0
     for _,id in ipairs(gear) do
@@ -41,11 +69,9 @@ function ns.gearEP(role,gear,target)
             base=base+ep
         end
     end
-    if target then
-        local surplus=math.max(0,ns.gearHitRating(gear)-10*target)
-        base=base-surplus*ns.hitWeight[role]
-    end
-    return base
+    local hit,bonus=equipmentHit(gear)
+    local surplus=target and math.max(0,hit-10*target) or 0
+    return base+(bonus-surplus)*ns.hitWeight[role]
 end
 function ns.replacementGear(class,gear,slot,id)
     local updated={unpack(gear)}
@@ -172,7 +198,7 @@ function ns.oneArmorUpgrade(class,role,p,base)
                 for _,slot in ipairs(armorSlots) do
                     if changed==slot then
                         local id=row.gear[slot]
-                        local hit=base.hit*10-(ns.itemHit[base.row.gear[slot]] or 0)+(ns.itemHit[id] or 0)
+                        local hit=ns.gearHitRating(row.gear)
                         if ns.data.items[id][3]~=class.armor and hit+0.00001>=10*(p.target or 0) then
                             best={score=score,item=id};slotIndex=slot
                         end
@@ -241,55 +267,69 @@ function ns.currentTalentRank(class)
     end
 end
 
+-- Index each pool's rows once. Talent ranks use the same measured equipment.
+local customRows={}
+function ns.customScore(role,gear,rank)
+    local source=ns.planRows(role)
+    if not customRows[source] then
+        local rows={}
+        for _,row in ipairs(source) do
+            local key=table.concat(row.gear,",")
+            rows[key]=rows[key] or row
+        end
+        customRows[source]=rows
+    end
+    local row=customRows[source][table.concat(gear,",")]
+    if row then return roleScore(role,row,rank),row end
+end
+
 -- Only report a swap measurement when the whole resulting set was benchmarked.
-local measured={}
 function ns.swapDelta(role,from,slot,to,rank,class)
     if not from or not to or not ns.planRows(role) then return end
-    local key=role..tostring(rank)
-    if not measured[key] then
-        local map={}
-        for _,r in ipairs(ns.planRows(role)) do map[table.concat(r.gear,",")]=roleScore(role,r,rank) end
-        measured[key]=map
-    end
     local gear=ns.replacementGear(class or ns.classes[ns.druidSets[role] and 2 or 1],from.gear,slot,to)
-    local score=measured[key][table.concat(gear,",")]
-    local previous=measured[key][table.concat(from.gear,",")]
+    local score=ns.customScore(role,gear,rank)
+    local previous=ns.customScore(role,from.gear,rank)
     if score and previous then return score-previous end
 end
 
 local slotTypes={1,2,3,4,5,6,7,8,9,10,11,11,12,12,13,13,14}
 local tierStarts={enhancement=227017,elemental=227001,restoration=227009}
 
-function ns.customOptions(class,role,p,strict,gear,slot)
+-- Recheck saved custom sets against current equipment restrictions as well.
+local function canEquip(class,role,p,strict,gear,slot,id)
     local catalog=ns.customItems[class.token]
-    local options={}
-    local hasPins=p.pin or (p.pins and next(p.pins))
-    for id,item in pairs(catalog) do
-        local kind,armor,hand,weapon,category,unique,rep,set=unpack(item)
-        local valid=kind==slotTypes[slot] and ns.itemEP[role][id] and ns.data.items[id]
-        if strict and (slot==1 or slot==3 or (slot>=5 and slot<=10)) and armor~=class.armor then valid=false end
-        if p.noRep and rep==1 then valid=false end
-        if set==1679 and tierStarts[role] then
-            valid=valid and not p.noTier and id>=tierStarts[role] and id<tierStarts[role]+8
-        end
-        if slot==15 then
-            valid=valid and (hand==1 or hand==2 or hand==4) and weapon~=5 and weapon~=7
-        elseif slot==16 then
-            local main=catalog[gear[15]]
-            valid=valid and main and main[3]~=4 and (weapon==5 or (class.token=="SHAMAN" and weapon==7))
-        end
-        if valid then
-            for other,equipped in ipairs(gear) do
-                if other~=slot and not (slot==15 and hand==4 and other==16) then
-                    local peer=catalog[equipped]
-                    if (unique==1 and equipped==id) or (peer and category~=0 and peer[5]==category)
-                        or (id==13965 and equipped==13968) or (id==13968 and equipped==13965) then
-                        valid=false;break
-                    end
-                end
+    local item=catalog[id]
+    if not item or item[1]~=slotTypes[slot] or not ns.itemEP[role][id] or not ns.data.items[id] then return false end
+    local _,armor,hand,weapon,category,unique,rep,set=unpack(item)
+    if strict and (slot==1 or slot==3 or (slot>=5 and slot<=10)) and armor~=class.armor then return false end
+    if p.noRep and rep==1 then return false end
+    local start=tierStarts[role]
+    if set==1679 and start and (p.noTier or id<start or id>=start+8) then return false end
+    if slot==15 then
+        if (hand~=1 and hand~=2 and hand~=4) or weapon==5 or weapon==7 then return false end
+    elseif slot==16 then
+        local main=catalog[gear[15]]
+        if hand~=3 or not main or main[3]==4 then return false end
+        if weapon~=5 and not (class.token=="SHAMAN" and weapon==7) then return false end
+    end
+    for other,equipped in ipairs(gear) do
+        if other~=slot and not (slot==15 and hand==4 and other==16) then
+            local peer=catalog[equipped]
+            if (unique==1 and equipped==id) or (peer and category~=0 and peer[5]==category)
+                or (id==13965 and equipped==13968) or (id==13968 and equipped==13965) then
+                return false
             end
         end
-        if valid and (not hasPins or matchesPins(ns.replacementGear(class,gear,slot,id),p)) then
+    end
+    return true
+end
+
+function ns.customOptions(class,role,p,strict,gear,slot)
+    local options={}
+    local hasPins=p.pin or (p.pins and next(p.pins))
+    for id in pairs(ns.customItems[class.token]) do
+        if canEquip(class,role,p,strict,gear,slot,id)
+            and (not hasPins or matchesPins(ns.replacementGear(class,gear,slot,id),p)) then
             options[#options+1]=id
         end
     end
@@ -301,25 +341,11 @@ function ns.customOptions(class,role,p,strict,gear,slot)
     return options
 end
 
-local customRows={}
-function ns.customScore(role,gear,rank)
-    if not customRows[role] then
-        local rows={}
-        for _,row in ipairs(ns.planRows(role)) do
-            local key=table.concat(row.gear,",")
-            rows[key]=rows[key] or row
-        end
-        customRows[role]=rows
-    end
-    local row=customRows[role][table.concat(gear,",")]
-    if row then return roleScore(role,row,rank),row end
-end
-
-function ns.customResult(class,role,p,gear)
+function ns.customResult(class,role,p,gear,strict)
     if type(gear)~="table" or #gear~=17 or not matchesPins(gear,p) then return end
     for slot=1,17 do
         local id=gear[slot]
-        if not (id==0 and slot==16) and (not ns.data.items[id] or not ns.itemEP[role][id]) then return end
+        if not (id==0 and slot==16) and not canEquip(class,role,p,strict,gear,slot,id) then return end
     end
     local score,row=ns.customScore(role,gear,p.rank)
     local result=gearResult(class,role,row or {gear=gear},score,gearTarget(role,p))
