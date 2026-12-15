@@ -149,7 +149,7 @@ local retiredButton
 for _,node in ipairs(nodes) do
     if rawget(node,"item")==2147480000 then retiredButton=node;break end
 end
-assert(retiredButton,"the retired item needs a removable placeholder")
+assert(retiredButton and retiredButton.lockIcon:IsShown(),"the retired item needs a removable lock")
 retiredButton.hooks.OnEnter(retiredButton)
 retiredButton.hooks.OnLeave(retiredButton)
 retiredButton.hooks.OnClick(retiredButton,"RightButton")
@@ -232,15 +232,15 @@ rightButton.hooks.OnClick(rightButton,"RightButton")
 shoulder.hooks.OnClick(shoulder,"RightButton")
 assert(balancePins[1][1]==selected and balancePins[1][3]==shoulder.item and balancePins[2][1]==rightButton.item,
     "second slot or opposite column displaced an existing lock")
-assert(gearButton.title:GetText():find("◆",1,true) and shoulder.title:GetText():find("◆",1,true)
-    and rightButton.title:GetText():find("◆",1,true),"each locked item needs its own marker")
+assert(gearButton.lockIcon:IsShown() and shoulder.lockIcon:IsShown()
+    and rightButton.lockIcon:IsShown(),"each locked item needs its own marker")
 assert(visibleGear()==previewGear,"adding a second lock changed gear")
 SlashCmdList.BISFITPLAN();SlashCmdList.BISFITPLAN()
 assert(visibleGear()==previewGear and balancePins[1][1]==selected and balancePins[1][3]==shoulder.item,
     "reopening the planner lost the locked loadout")
 gearButton.hooks.OnClick(gearButton,"RightButton")
 assert(not balancePins[1][1] and balancePins[1][3]==shoulder.item and balancePins[2][1]==rightButton.item)
-assert(not gearButton.title:GetText():find("◆",1,true) and shoulder.title:GetText():find("◆",1,true))
+assert(not gearButton.lockIcon:IsShown() and shoulder.lockIcon:IsShown())
 assert(visibleGear()==previewGear,"unlocking the preview changed gear")
 gearButton.hooks.OnClick(gearButton,"RightButton")
 plannerClick("왼쪽 고정 해제")

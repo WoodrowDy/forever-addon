@@ -367,6 +367,11 @@ local function build()
             bg:SetColorTexture(shade,shade+.012,shade+.025,1)
             b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight","ADD")
             b.icon=b:CreateTexture(nil,"ARTWORK");b.icon:SetSize(29,29);b.icon:SetPoint("LEFT",3,0)
+            b.lockIcon=b:CreateTexture(nil,"OVERLAY")
+            b.lockIcon:SetTexture("Interface\\Buttons\\LockButton-Locked-Up")
+            b.lockIcon:SetSize(18,18)
+            b.lockIcon:SetPoint("TOPLEFT",b,"TOPLEFT",19,-15)
+            b.lockIcon:Hide()
             b.title=text(b,38,2)
             b.source=text(b,38,17)
             for _,line in ipairs({b.title,b.source}) do
@@ -513,6 +518,7 @@ redraw=function(preserveSide)
         end
         for slot,line in ipairs(rows) do
             local b=line[side];local id=r and r.row.gear[slot] or pins[slot];b.item=id
+            if pins[slot] then b.lockIcon:Show() else b.lockIcon:Hide() end
             local opposite=left
             if side==1 then opposite=right end
             local differs = r and opposite and id ~= opposite.row.gear[slot]
@@ -522,7 +528,7 @@ redraw=function(preserveSide)
             b.unit=unit
             local info=ns.data.items[id]
             if info and id~=0 then
-                b.title:SetText((differs and "↔ " or "")..(pins[slot]==id and "◆ " or "")..ns.slotItemName(slot,id))
+                b.title:SetText((differs and "↔ " or "")..ns.slotItemName(slot,id))
                 local color=ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info[4]]
                 b.title:SetTextColor(color and color.r or 1,color and color.g or 1,color and color.b or 1)
                 b.source:SetText(info[2] or "")
@@ -530,7 +536,7 @@ redraw=function(preserveSide)
                 if not icon and info[5] and info[5]~="" then icon="Interface\\Icons\\"..info[5] end
                 b.icon:SetTexture(icon or 134400);b.icon:Show()
             elseif pins[slot] then
-                b.title:SetText("◆ 아이템 #"..pins[slot])
+                b.title:SetText("아이템 #"..pins[slot])
                 b.source:SetText("현재 목록에 없음 · 우클릭으로 고정 해제")
                 b.icon:Hide()
             else b.title:SetText("—");b.source:SetText("");b.icon:Hide() end
